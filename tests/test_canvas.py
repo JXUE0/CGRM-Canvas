@@ -1,0 +1,95 @@
+"""Automated test suite for CGRM-Canvas: bit-exact parity, IoU 1.0, dipole physics, and DSL safety."""
+from __future__ import annotations
+
+import hashlib
+
+import pytest
+import torch
+
+from cgrm_canvas import CanvasDSLError, PRESET_SCENES, render_canvas
+
+
+def test_dsl_rejects_unsafe_or_unknown_calls() -> None:
+    with pytest.raises(CanvasDSLError):
+        render_canvas("__import__('os').system('echo hi')", 16, 16, device="cpu")
+    with pytest.raises(CanvasDSLError):
+        render_canvas("r = unknown_fn(x)", 16, 16, device="cpu")
+    with pytest.raises(CanvasDSLError):
+        render_canvas("   ", 16, 16, device="cpu")
+
+
+def test_shader_primitives_and_cpu_gpu_bit_exact_parity() -> None:
+    code = (
+        "ang = atan2(y, x); "
+        "rad = sqrt(x**2 + y**2); "
+        "ring = smoothstep(0.75, 0.15, rad); "
+        "pet = clamp(0.5 + 0.5 * cos(6 * ang + 12 * rad), 0.0, 1.0); "
+        "v = min(ring, pet); "
+        "r = mix(0.05, 0.92, v); "
+        "g = max(0.07, 0.74 * v); "
+        "b = max(0.10, 0.68 * v)"
+    )
+    cpu1 = render_canvas(code, 256, 256, device="cpu")
+    cpu2 = render_canvas(code, 256, 256, device="cpu")
+    assert cpu1["raw_rgb_sha256"] == cpu2["raw_rgb_sha256"]
+    assert cpu1["png_sha256"] == cpu2["png_sha256"]
+
+    if torch.cuda.is_available():
+        gpu = render_canvas(code, 256, 256, device="cuda")
+        assert gpu["raw_rgb_sha256"] == cpu1["raw_rgb_sha256"]
+        assert gpu["png_sha256"] == cpu1["png_sha256"]
+
+
+def test_geometric_iou_exact_and_16_9_circularity() -> None:
+    w, h = 640, 360
+    code = "d = sqrt((x - 0.4)**2 + (y + 0.3)**2); m = d <= 0.25; r = m; g = m; b = m"
+    res = render_canvas(code, w, h, device="auto", preserve_aspect=True)
+
+    aspect = w / h
+    xs = torch.linspace(-aspect, aspect, w, dtype=torch.float64)
+    ys = torch.linspace(-1.0, 1.0, h, dtype=torch.float64)
+    gy, gx = torch.meshgrid(ys, xs, indexing="ij")
+    gt_mask = torch.sqrt((gx - 0.4) ** 2 + (gy + 0.3) ** 2) <= 0.25
+
+    rgb = torch.frombuffer(bytearray(res["rgb_bytes"]), dtype=torch.uint8).reshape(h, w, 3)
+    got_mask = rgb[..., 0] > 127
+    iou = int((gt_mask & got_mask).sum().item()) / int((gt_mask | got_mask).sum().item())
+    assert iou == 1.0
+
+    ys_hit, xs_hit = torch.where(got_mask)
+    px_w = int(xs_hit.max().item() - xs_hit.min().item() + 1)
+    px_h = int(ys_hit.max().item() - ys_hit.min().item() + 1)
+    assert abs(px_w - px_h) <= 1
+
+
+def test_electric_dipole_subpixel_localization() -> None:
+    w, h = 640, 360
+    code = (
+        "d1 = sqrt((x + 0.55)**2 + y**2 + 0.001); "
+        "d2 = sqrt((x - 0.55)**2 + y**2 + 0.001); "
+        "r = exp(-((d1 / 0.12)**2)); g = 0.0; b = exp(-((d2 / 0.12)**2))"
+    )
+    res = render_canvas(code, w, h, device="auto", preserve_aspect=True)
+    rgb = torch.frombuffer(bytearray(res["rgb_bytes"]), dtype=torch.uint8).reshape(h, w, 3)
+    ry_all, rx_all = torch.where(rgb[..., 0] == rgb[..., 0].max())
+    by_all, bx_all = torch.where(rgb[..., 2] == rgb[..., 2].max())
+    rx, ry = float(rx_all.float().mean().item()), float(ry_all.float().mean().item())
+    bx, by = float(bx_all.float().mean().item()), float(by_all.float().mean().item())
+
+    aspect = w / h
+    exp_rx = ((-0.55 + aspect) / (2.0 * aspect)) * (w - 1)
+    exp_bx = ((0.55 + aspect) / (2.0 * aspect)) * (w - 1)
+    exp_y = 0.5 * (h - 1)
+    assert abs(rx - exp_rx) + abs(ry - exp_y) <= 0.6
+    assert abs(bx - exp_bx) + abs(by - exp_y) <= 0.6
+
+
+def test_presets_and_one_bit_avalanche() -> None:
+    for name, code in PRESET_SCENES.items():
+        res = render_canvas(code, 128, 128, device="cpu")
+        assert res["ok"] and res["png_sha256"] and res["diagnostics"]["max_luma"] > 0.2, name
+
+    base = render_canvas(PRESET_SCENES["exact_point"], 128, 128, device="cpu")
+    flipped = bytearray(base["rgb_bytes"])
+    flipped[0] ^= 1
+    assert hashlib.sha256(bytes(flipped)).hexdigest() != base["raw_rgb_sha256"]

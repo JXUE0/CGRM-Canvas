@@ -1,0 +1,265 @@
+"""Deterministic IEEE-754 float64 2D canvas renderer with canonical PNG & SHA-256 verification."""
+from __future__ import annotations
+
+import hashlib
+import math
+import struct
+import time
+import zlib
+from typing import Any
+
+import torch
+
+from cgrm_canvas.dsl import BinaryNode, NumNode, TernaryNode, UnaryNode, VarNode, parse_canvas_dsl
+
+PRESET_SCENES: dict[str, str] = {
+    "exact_point": (
+        "rad = sqrt(x**2 + y**2); "
+        "dot = rad < 0.08; "
+        "ring = (rad > 0.48) and (rad < 0.50); "
+        "r = 0.08 + 0.90 * dot + 0.05 * ring; "
+        "g = 0.09 + 0.89 * dot + 0.55 * ring; "
+        "b = 0.11 + 0.87 * dot + 0.52 * ring"
+    ),
+    "clifford_rosette": (
+        "rad = sqrt(x**2 + y**2); "
+        "p = (x**2 - y**2) / (rad**2 + 0.0001); "
+        "q = (2 * x * y) / (rad**2 + 0.0001); "
+        "harm = 0.5 + 0.5 * cos(18 * rad - 4 * p * q); "
+        "mask = exp(-2.2 * rad**2); "
+        "v = harm * mask; "
+        "r = 0.07 + 0.82 * (v ** 2); "
+        "g = 0.08 + 0.75 * v; "
+        "b = 0.10 + 0.65 * sqrt(v)"
+    ),
+    "crescent_ocean": (
+        "sky_g = exp(-1.8 * (y + 1.0)); "
+        "d_moon = sqrt((x - 0.55)**2 + (y + 0.42)**2); "
+        "d_cut = sqrt((x - 0.44)**2 + (y + 0.48)**2); "
+        "moon = (d_moon < 0.22) and (d_cut > 0.20); "
+        "glow = exp(-((d_moon / 0.38)**2)) * (y < 0.22); "
+        "sea = y > 0.22; "
+        "depth = (y - 0.22) * sea; "
+        "rip = 0.5 + 0.5 * sin(85 * depth + 12 * sin(9 * x)); "
+        "ref_col = exp(-((x - 0.55) / (0.14 + 0.55 * depth))**2) * exp(-2.2 * depth) * (0.35 + 0.65 * rip) * sea; "
+        "r = (0.04 + 0.05 * sky_g) * (1 - sea) + 0.03 * sea + 0.96 * moon + 0.42 * glow + 0.88 * ref_col; "
+        "g = (0.06 + 0.08 * sky_g) * (1 - sea) + 0.06 * sea + 0.86 * moon + 0.30 * glow + 0.68 * ref_col; "
+        "b = (0.13 + 0.14 * sky_g) * (1 - sea) + 0.14 * sea + 0.55 * moon + 0.14 * glow + 0.32 * ref_col"
+    ),
+    "electric_dipole": (
+        "d1 = sqrt((x + 0.55)**2 + y**2 + 0.001); "
+        "d2 = sqrt((x - 0.55)**2 + y**2 + 0.001); "
+        "phi = (1.0 / d1) - (1.0 / d2); "
+        "bands = 0.5 + 0.5 * cos(14.0 * phi); "
+        "iso = exp(-((1.0 - bands) / 0.14)**2); "
+        "core1 = exp(-((d1 / 0.14)**2)); "
+        "core2 = exp(-((d2 / 0.14)**2)); "
+        "pos = (phi > 0); neg = (phi < 0); "
+        "fade = exp(-0.28 * (x**2 + y**2)); "
+        "r = 0.05 + 0.95 * core1 + 0.70 * iso * pos * fade + 0.08 * iso * neg * fade; "
+        "g = 0.06 + 0.45 * core1 + 0.88 * core2 + 0.34 * iso * pos * fade + 0.72 * iso * neg * fade; "
+        "b = 0.08 + 0.20 * core1 + 0.95 * core2 + 0.22 * iso * pos * fade + 0.76 * iso * neg * fade"
+    ),
+    "six_petal_mandala": (
+        "rad = sqrt(x**2 + y**2); "
+        "ang = atan2(y, x); "
+        "c6 = cos(6.0 * ang); "
+        "petals = 0.5 + 0.5 * cos(22 * rad - 2.6 * c6); "
+        "fine = 0.5 + 0.5 * cos(44 * rad + 1.4 * c6); "
+        "env = exp(-1.15 * (rad**2)); "
+        "v = (0.7 * petals + 0.3 * fine) * env; "
+        "amber = (0.5 + 0.5 * c6) * (v ** 1.6); "
+        "teal = (0.5 - 0.5 * c6) * v; "
+        "r = 0.05 + 0.92 * amber + 0.10 * teal; "
+        "g = 0.06 + 0.64 * amber + 0.78 * teal; "
+        "b = 0.08 + 0.18 * amber + 0.74 * teal"
+    ),
+}
+
+
+def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
+    if isinstance(node, NumNode):
+        return torch.full_like(env["x"], node.v)
+    if isinstance(node, VarNode):
+        key = node.name.lower()
+        if key == "pi":
+            return torch.full_like(env["x"], math.pi)
+        if key == "tau":
+            return torch.full_like(env["x"], 2.0 * math.pi)
+        if key in env:
+            return env[key]
+        raise KeyError(f"Unknown variable '{node.name}'.")
+    if isinstance(node, UnaryNode):
+        a = _eval_node(node.a, env)
+        op = node.op
+        if op == "neg":
+            return -a
+        if op == "abs":
+            return torch.abs(a)
+        if op == "sqrt":
+            return torch.sqrt(torch.clamp(a, min=0.0))
+        if op == "sin":
+            return torch.sin(a)
+        if op == "cos":
+            return torch.cos(a)
+        if op == "tan":
+            return torch.tan(a)
+        if op == "exp":
+            return torch.exp(torch.clamp(a, min=-80.0, max=80.0))
+        if op == "log":
+            return torch.log(torch.clamp(a, min=1e-15))
+        if op == "log10":
+            return torch.log10(torch.clamp(a, min=1e-15))
+        if op == "inv":
+            return 1.0 / torch.where(a == 0.0, torch.full_like(a, 1e-15), a)
+        if op == "not":
+            return (a == 0.0).to(dtype=torch.float64)
+        raise ValueError(f"Unsupported unary op '{op}'.")
+    if isinstance(node, BinaryNode):
+        a = _eval_node(node.a, env)
+        b = _eval_node(node.b, env)
+        op = node.op
+        if op == "add":
+            return a + b
+        if op == "sub":
+            return a - b
+        if op == "mul":
+            return a * b
+        if op == "div":
+            return a / torch.where(b == 0.0, torch.full_like(b, 1e-15), b)
+        if op == "pow":
+            is_int = torch.all(b == torch.trunc(b))
+            base = a if is_int else torch.clamp(a, min=0.0)
+            return torch.pow(base, b)
+        if op == "lt":
+            return (a < b).to(dtype=torch.float64)
+        if op == "gt":
+            return (a > b).to(dtype=torch.float64)
+        if op == "le":
+            return (a <= b).to(dtype=torch.float64)
+        if op == "ge":
+            return (a >= b).to(dtype=torch.float64)
+        if op == "eq":
+            return (torch.abs(a - b) <= 1e-9).to(dtype=torch.float64)
+        if op == "and":
+            return ((a != 0.0) & (b != 0.0)).to(dtype=torch.float64)
+        if op == "or":
+            return ((a != 0.0) | (b != 0.0)).to(dtype=torch.float64)
+        if op == "min":
+            return torch.minimum(a, b)
+        if op == "max":
+            return torch.maximum(a, b)
+        if op == "atan2":
+            return torch.atan2(a, b)
+        raise ValueError(f"Unsupported binary op '{op}'.")
+    if isinstance(node, TernaryNode):
+        a = _eval_node(node.a, env)
+        b = _eval_node(node.b, env)
+        c = _eval_node(node.c, env)
+        if node.op == "clamp":
+            return torch.minimum(torch.maximum(a, b), c)
+        if node.op == "smoothstep":
+            denom = torch.where(b == a, torch.full_like(a, 1e-15), b - a)
+            t = torch.clamp((c - a) / denom, 0.0, 1.0)
+            return t * t * (3.0 - 2.0 * t)
+        if node.op == "mix":
+            return a * (1.0 - c) + b * c
+        raise ValueError(f"Unsupported ternary op '{node.op}'.")
+    raise ValueError(f"Unsupported AST node: {type(node).__name__}")
+
+
+def encode_canonical_png(rgb_bytes: bytes, width: int, height: int) -> bytes:
+    """Encode raw RGB8 bytes into a metadata-free deterministic PNG (zlib level 6)."""
+    def chunk(tag: bytes, data: bytes) -> bytes:
+        crc = zlib.crc32(tag + data) & 0xFFFFFFFF
+        return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
+
+    stride = width * 3
+    scanlines = bytearray()
+    for y in range(height):
+        scanlines.append(0)
+        scanlines.extend(rgb_bytes[y * stride : (y + 1) * stride])
+
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    idat = zlib.compress(bytes(scanlines), level=6)
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
+
+
+@torch.no_grad()
+def render_canvas(
+    code: str,
+    width: int = 512,
+    height: int = 512,
+    device: str = "auto",
+    preserve_aspect: bool = True,
+    encode_png: bool = True,
+) -> dict[str, Any]:
+    """Render a CGRM-Canvas DSL program in float64 to canonical RGB8 + PNG + SHA-256 + diagnostics."""
+    if width < 1 or height < 1 or width > 8192 or height > 8192:
+        raise ValueError("Canvas width and height must be in 1..8192.")
+    stmts = parse_canvas_dsl(code)
+    dev_str = ("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device
+    dev = torch.device(dev_str)
+    if dev.type == "cuda":
+        torch.cuda.synchronize()
+    t0 = time.perf_counter()
+
+    aspect = (width / height) if preserve_aspect else 1.0
+    xs = torch.linspace(-aspect, aspect, width, dtype=torch.float64, device=dev)
+    ys = torch.linspace(-1.0, 1.0, height, dtype=torch.float64, device=dev)
+    grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
+    env: dict[str, torch.Tensor] = {"x": grid_x, "y": grid_y}
+
+    last = torch.zeros_like(grid_x)
+    for st in stmts:
+        last = _eval_node(st.expr, env)
+        if st.target is not None:
+            env[st.target.lower()] = last
+
+    def to_u8(t: torch.Tensor) -> torch.Tensor:
+        clamped = torch.clamp(torch.nan_to_num(t, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+        return torch.floor(clamped * 255.0 + 0.5).to(dtype=torch.uint8)
+
+    rgb = torch.stack([to_u8(env.get("r", last)), to_u8(env.get("g", last)), to_u8(env.get("b", last))], dim=-1).contiguous()
+    if dev.type == "cuda":
+        torch.cuda.synchronize()
+    compute_ms = (time.perf_counter() - t0) * 1000.0
+
+    rgb_cpu = rgb.cpu()
+    rgb_f = rgb_cpu.to(dtype=torch.float64) / 255.0
+    hm, wm = max(1, height // 2), max(1, width // 2)
+    luma = 0.2126 * rgb_f[..., 0] + 0.7152 * rgb_f[..., 1] + 0.0722 * rgb_f[..., 2]
+    diagnostics = {
+        "mean_luma": round(float(luma.mean().item()), 4),
+        "max_luma": round(float(luma.max().item()), 4),
+        "quadrant_luma": {
+            "top_left": round(float(luma[:hm, :wm].mean().item()), 4),
+            "top_right": round(float(luma[:hm, wm:].mean().item()), 4),
+            "bottom_left": round(float(luma[hm:, :wm].mean().item()), 4),
+            "bottom_right": round(float(luma[hm:, wm:].mean().item()), 4),
+        },
+        "center_rgb": [round(float(v), 3) for v in rgb_f[hm, wm].tolist()],
+        "clipped_white_pct": round(float((rgb_cpu == 255).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
+        "near_black_pct": round(float((rgb_cpu <= 10).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
+    }
+
+    rgb_bytes = bytes(rgb_cpu.numpy().tobytes())
+    raw_sha = hashlib.sha256(rgb_bytes).hexdigest()
+    png_bytes = encode_canonical_png(rgb_bytes, width, height) if encode_png else b""
+    png_sha = hashlib.sha256(png_bytes).hexdigest() if png_bytes else None
+    total_ms = (time.perf_counter() - t0) * 1000.0
+
+    return {
+        "ok": True,
+        "device": dev_str,
+        "width": width,
+        "height": height,
+        "pixels": width * height,
+        "compute_ms": round(compute_ms, 2),
+        "total_ms": round(total_ms, 2),
+        "raw_rgb_sha256": raw_sha,
+        "png_sha256": png_sha,
+        "diagnostics": diagnostics,
+        "rgb_bytes": rgb_bytes,
+        "png_bytes": png_bytes,
+    }
