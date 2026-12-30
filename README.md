@@ -1,3 +1,7 @@
+<p align="left">
+  <img src="assets/cgrm-canvas-logo.svg" alt="CGRM-Canvas Logo" width="56" height="56" align="left" style="margin-right: 14px;" />
+</p>
+
 # CGRM-Canvas — Deterministic `float64` Mathematical Image Synthesis
 
 [![Release v0.1.0](https://img.shields.io/badge/Release-v0.1.0-0F5C5C?style=flat-square)](https://github.com/JXUE0/CGRM-Canvas/releases/tag/v0.1.0)
