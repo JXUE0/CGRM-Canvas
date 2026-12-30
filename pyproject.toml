@@ -7,11 +7,11 @@ name = "cgrm-canvas"
 version = "0.1.0"
 description = "Deterministic float64 mathematical image synthesis engine for LLMs — resolution-independent safe DSL, CPU==GPU bit-exact PNG SHA-256, and visual diagnostics."
 readme = "README.md"
-license = "MIT"
-license-files = ["LICENSE"]
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
 requires-python = ">=3.10"
 authors = [
-    { name = "Xue Studios (JXUE0)", email = "103237662+JXUE0@users.noreply.github.com" },
+    { name = "Xue Studios LLC", email = "contact@xuestudios.com" },
 ]
 keywords = [
     "cgrm",
