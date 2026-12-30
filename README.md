@@ -16,7 +16,7 @@ Your model writes a short command. CGRM-Canvas draws it, and the same command gi
 
 *Seven measurements of a pendulum. The model named what to draw. CGRM calculated the line, g and its uncertainty.*
 
-**[Plots](#plots-of-data)** | **[Pictures](#pictures-from-formulas)** | **[CGRM](https://github.com/JXUE0/CGRM)** | [Apache License 2.0](LICENSE)
+**[Plots](#plots-of-data)** | **[Pictures](#pictures-from-formulas)** | **[CGRM](https://github.com/Xue-Studios/CGRM)** | [Apache License 2.0](LICENSE)
 
 There are two programs here:
 
@@ -34,7 +34,7 @@ There are two programs here:
 You need [Rust](https://rustup.rs/):
 
 ```bash
-git clone https://github.com/JXUE0/CGRM-Canvas && cd CGRM-Canvas
+git clone https://github.com/Xue-Studios/CGRM-Canvas && cd CGRM-Canvas
 cargo install --path figure
 cgrm-figure figure/examples/pendulum.json -o pendulum.svg -w 960
 ```
@@ -57,7 +57,7 @@ The commands, the sources of the data and the use from Rust or WebAssembly are i
 You need Python 3.10 or later. It installs PyTorch, which is a large download:
 
 ```bash
-pip install git+https://github.com/JXUE0/CGRM-Canvas.git
+pip install git+https://github.com/Xue-Studios/CGRM-Canvas.git
 cgrm-canvas render --preset electric_dipole -W 1920 -H 1080 -o dipole.png
 ```
 
@@ -120,4 +120,4 @@ cd figure && cargo test
 
 [Apache License 2.0](LICENSE), with a [notice](NOTICE). The fonts inside `figure/` keep their own [SIL Open Font License](figure/fonts/). Version 0.1.0 was published under the MIT License, and stays under it.
 
-By [Xue Studios](https://xuestudios.com/). Related projects: [CGRM](https://github.com/JXUE0/CGRM) (the calculator), [CGRM-Lab](https://github.com/JXUE0/CGRM-Lab) (desktop app, with its own drawing engine for scenes with labels) and [CGRM-Sci-LoRA](https://github.com/JXUE0/CGRM-Sci-LoRA) (a small model trained to write CGRM commands).
+By [Xue Studios](https://xuestudios.com/). Related projects: [CGRM](https://github.com/Xue-Studios/CGRM) (the calculator), [CGRM-Lab](https://github.com/Xue-Studios/CGRM-Lab) (desktop app, with its own drawing engine for scenes with labels) and [CGRM-Sci-LoRA](https://github.com/Xue-Studios/CGRM-Sci-LoRA) (a small model trained to write CGRM commands).

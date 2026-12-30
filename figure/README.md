@@ -1,6 +1,6 @@
 # cgrm-figure
 
-Scientific figures whose numbers come from the [CGRM](https://github.com/JXUE0/CGRM) engine. A model writes the data and one short command, the engine calculates, and this crate draws the plot as SVG.
+Scientific figures whose numbers come from the [CGRM](https://github.com/Xue-Studios/CGRM) engine. A model writes the data and one short command, the engine calculates, and this crate draws the plot as SVG.
 
 ![Period squared against length of a pendulum, with its fitted line and residuals](examples/pendulum-wide.svg)
 
@@ -50,7 +50,7 @@ The renderer can't tell whether the data are true, or whether the model chose th
 ## Use
 
 ```bash
-cargo install --git https://github.com/JXUE0/CGRM-Canvas cgrm-figure
+cargo install --git https://github.com/Xue-Studios/CGRM-Canvas cgrm-figure
 cgrm-figure examples/pendulum.json -o pendulum.svg          # 380 px, for a phone
 cgrm-figure examples/pendulum.json -o pendulum.svg -w 960   # wide
 cgrm-figure guide                                           # instructions for a model
@@ -61,7 +61,7 @@ From Rust, `cgrm_figure::render(&payload, 380.0)` returns the SVG, a description
 A program that already has a CGRM engine passes its own, and links no second copy. This also builds for WebAssembly:
 
 ```toml
-cgrm-figure = { git = "https://github.com/JXUE0/CGRM-Canvas", default-features = false }
+cgrm-figure = { git = "https://github.com/Xue-Studios/CGRM-Canvas", default-features = false }
 ```
 
 ```rust
