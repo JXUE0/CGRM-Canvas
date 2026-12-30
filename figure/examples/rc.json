@@ -1,0 +1,6 @@
+[
+  {"op":"assert","s":"R","r":"x","o":4.7,"unit":"kohm"},
+  {"op":"assert","s":"C","r":"x","o":100,"unit":"uF"},
+  {"op":"eval","code":"tau=R*C"},
+  {"op":"figure","code":"title(\"Step response of an RC filter\"); curve(1-exp(-t/tau),t,0,5*tau,V_out/V_in); mark(tau); show(R,C,tau)"}
+]

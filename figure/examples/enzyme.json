@@ -1,0 +1,7 @@
+[
+  {"op":"assert","s":"c","r":"x","o":[0.02,0.02,0.06,0.06,0.11,0.11,0.22,0.22,0.56,0.56,1.1,1.1]},
+  {"op":"assert","s":"v","r":"y","o":[76,47,97,107,123,139,159,152,191,201,207,200],"unit":"1/min^2"},
+  {"op":"assert","s":"v0","r":"y","o":200,"unit":"1/min^2"},
+  {"op":"eval","code":"f=fit_curve(v,V_max*c/(K_M+c),V_max=v0,K_M=0.05)"},
+  {"op":"figure","code":"title(\"Speed of an enzyme\"); label(c,\"Substrate in parts per million\"); label(v,\"Reaction rate\"); plot(c,v,f); show(f_V_max in 1/min^2,f_K_M)"}
+]
