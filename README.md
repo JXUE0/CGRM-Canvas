@@ -9,7 +9,10 @@
 
 Your model writes a short command. CGRM-Canvas draws it, and the same command gives the same picture every time.
 
-<img src="figure/examples/pendulum-wide.svg" alt="Period squared against length of a pendulum, with its fitted line, its residuals and the value of g" width="760" />
+<picture>
+  <source media="(max-width: 700px)" srcset="figure/examples/pendulum.svg" />
+  <img src="figure/examples/pendulum-wide.svg" alt="Period squared against length of a pendulum, with its fitted line, its residuals and the value of g" width="760" />
+</picture>
 
 *Seven measurements of a pendulum. The model named what to draw. CGRM calculated the line, g and its uncertainty.*
 
