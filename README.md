@@ -31,7 +31,7 @@ Instead of generating noisy raster approximations through multi-gigabyte diffusi
 
 ## Level-2 Vector/SDF + Scientific Labels (`1920×1080` · Pure-Rust `rayon` Engine)
 
-Rendered natively by the pure-Rust Level-2 `CGRM-Canvas` kernel in [`CGRM-Lab`](https://github.com/JXUE0/CGRM-Lab) (`circle`, `ring`, `rect`, `ellipse`, `line`, `arrow`, `tri`, `grid`, `axes`, `noise`, `fbm` + deterministic 5×7 scientific bitmap `labels` supporting `± π ° µ Ω τ Δ λ → ² ³ √ ^ ·` + live scalar handoff from `CGRM-Sci`):
+Each scene below was **compiled purely as mathematical `<cgrm>` DSL by a frontier LLM (Antigravity / AGY — zero diffusion model, zero image-generation weights)** and rendered deterministically on CPU by the pure-Rust Level-2 `CGRM-Canvas` kernel in [`CGRM-Lab`](https://github.com/JXUE0/CGRM-Lab) (`circle`, `ring`, `rect`, `ellipse`, `line`, `arrow`, `tri`, `grid`, `axes`, `noise`, `fbm` + deterministic 5×7 scientific bitmap `labels` supporting `± π ° µ Ω τ Δ λ → ² ³ √ ^ ·` + live scalar handoff from `CGRM-Sci`):
 
 | RC Low-Pass Filter + Exact `τ = 0.47 s` Curve (`1,043 BPE tok` DSL · `677.6 ms`) | Simple Pendulum Free-Body Diagram + RSS Error (`784 BPE tok` DSL · `509.7 ms`) |
 | :---: | :---: |
@@ -41,18 +41,18 @@ Rendered natively by the pure-Rust Level-2 `CGRM-Canvas` kernel in [`CGRM-Lab`](
 | :---: | :---: |
 | ![Solar System Kepler 1080p](assets/level2_solar_kepler_1080p.png) | ![Procedural fbm Horizon 1080p](assets/level2_procedural_fbm_1080p.png) |
 
-### Exact Token Cost & Compression (`Qwen2.5 BPE` Tokenizer · `1920×1080` CPU `rayon` `--release`)
+### Exact Frontier Compiler Token Cost & Compression (`Qwen2.5 BPE` · `1920×1080` CPU `rayon`)
 
-Token counts measured directly with the `Qwen2.5` BPE tokenizer (`XueStudios/CGRM-Sci-LoRA`), showing both pure shader DSL and the complete `<cgrm>[...]</cgrm>` JSON payload (including all scientific labels and `CGRM-Sci` assertions):
+Measured directly on the exact payloads emitted by the frontier LLM compiler (Antigravity / AGY) using the `Qwen2.5` BPE tokenizer (`XueStudios/CGRM-Sci-LoRA`):
 
-| Scene (`1920×1080` · `2.07 MP`) | Shader DSL (Bytes / **Qwen2.5 BPE**) | Full `<cgrm>` JSON (Bytes / **BPE**) | CPU `1080p` Time | Compression vs `1080p` RGB (`6.22 MB`) | Compression vs `4K` RGB (`24.88 MB`) | Bit-Exact `SHA-256` |
+| Scene (`1920×1080` · `2.07 MP`) | Compiler | Shader DSL (Bytes / **BPE**) | Full `<cgrm>` Payload (incl. `labels` + `Sci`) | CPU `1080p` Render | Compression vs `1080p` / `4K` RGB | Bit-Exact `SHA-256` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
-| **1. RC Filter + `τ = 0.47 s` Curve** | `1,519 B` (**`1,043 tok`**) | `2,538 B` (**`1,556 tok`**) | `677.6 ms` | `2,451×` | `9,804×` | `016e14ddf24bbd3a` |
-| **2. Simple Pendulum FBD + Vectors** | `1,088 B` (**`784 tok`**) | `1,914 B` (**`1,219 tok`**) | `509.7 ms` | `3,250×` | `13,001×` | `a04c9e37a6a8f35a` |
-| **3. Solar System + Kepler Law** | `1,010 B` (**`730 tok`**) | `1,591 B` (**`1,029 tok`**) | `499.8 ms` | `3,910×` | `15,640×` | `d98d80412e32e01f` |
-| **4. Procedural `fbm` Horizon** | `1,190 B` (**`810 tok`**) | `1,426 B` (**`924 tok`**) | `602.3 ms` | `4,362×` | `17,450×` | `1f645fc0ac2fbf1e` |
+| **1. RC Filter + `τ = 0.47 s` Curve** | AGY (Frontier LLM) | `1,519 B` (**`1,043 tok`**) | `2,538 B` (**`1,556 tok`**) | `677.6 ms` | `2,451×` / `9,804×` | `016e14ddf24bbd3a` |
+| **2. Simple Pendulum FBD + Vectors** | AGY (Frontier LLM) | `1,088 B` (**`784 tok`**) | `1,914 B` (**`1,219 tok`**) | `509.7 ms` | `3,250×` / `13,001×` | `a04c9e37a6a8f35a` |
+| **3. Solar System + Kepler Law** | AGY (Frontier LLM) | `1,010 B` (**`730 tok`**) | `1,591 B` (**`1,029 tok`**) | `499.8 ms` | `3,910×` / `15,640×` | `d98d80412e32e01f` |
+| **4. Procedural `fbm` Horizon** | AGY (Frontier LLM) | `1,190 B` (**`810 tok`**) | `1,426 B` (**`924 tok`**) | `602.3 ms` | `4,362×` / `17,450×` | `1f645fc0ac2fbf1e` |
 
-*(Note: numeric shader DSL has higher punctuation/decimal density than prose — ~1.45 bytes/token in Qwen2.5 BPE vs ~4 bytes/token in English prose — yet still encodes a resolution-independent 1080p/4K verified scientific figure in ~900–1,550 tokens with 100% bit-exact `SHA-256` repeatability.)*
+- **Why this matters for small local models:** A frontier LLM (AGY) compiles a full multi-panel `1080p`/`4K` engineering diagram in **~924–1,556 output tokens** with zero visual diffusion weights. To bring this exact same compilation capability to fast local 7B models without burning thinking tokens, see **[`JXUE0/CGRM-Sci-LoRA`](https://github.com/JXUE0/CGRM-Sci-LoRA)** (`CGRM-Unified-LoRA v2` on `Qwen2.5-Coder-7B-Instruct`).
 
 ---
 
