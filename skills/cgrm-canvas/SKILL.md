@@ -1,6 +1,6 @@
 ---
 name: cgrm-canvas
-description: Deterministic IEEE-754 float64 mathematical image synthesis engine for LLMs. Use whenever you need bit-exact procedural graphics, scientific field plots (dipoles, wave interference, fractals, geometric SDFs), resolution-independent 16:9 / 4K renders, or verifiable PNG SHA-256 digests without diffusion noise.
+description: Deterministic IEEE-754 float64 mathematical image synthesis engine for LLMs. Use whenever you need bit-exact procedural graphics, scientific field plots (dipoles, wave interference, fractals, geometric SDFs), resolution-independent 16:9 / 4K renders, verifiable PNG SHA-256 digests without diffusion noise, or a plot of measured data, a fit or a formula as SVG.
 ---
 
 # CGRM-Canvas Skill
@@ -29,3 +29,26 @@ cgrm-canvas render --code 'rad=sqrt(x**2+y**2); ang=atan2(y,x); v=smoothstep(0.8
 ## 3. Visual Diagnostics Feedback Loop
 
 Every `cgrm-canvas render` call prints a compact JSON audit including `png_sha256` and `diagnostics` (`mean_luma`, `max_luma`, `quadrant_luma`, `center_rgb`, `near_black_pct`). If `max_luma < 0.25` or `near_black_pct > 95`, adjust brightness/signs and re-render before presenting the final image.
+
+## 4. Data Plots, Fits and Curves (`cgrm-figure`)
+
+Don't draw a data plot with the formulas above. Use the `cgrm-figure` command, which takes the numbers from the CGRM engine:
+
+```bash
+cargo install --git https://github.com/JXUE0/CGRM-Canvas cgrm-figure
+cgrm-figure guide                        # the commands of a figure
+cgrm-figure payload.json -o figure.svg   # add -w 960 for a wide page
+```
+
+`payload.json` is an array of CGRM commands that ends in one `figure`:
+
+```json
+[
+  {"op":"assert","s":"L","r":"x","o":[0.4,0.6,0.8,1.0],"unit":"m"},
+  {"op":"assert","s":"T","r":"y","o":[1.2,1.47,1.74,1.97],"unit":"s","err":0.01},
+  {"op":"eval","code":"f=fit_line(L,T**2); g=4*pi**2/f_slope"},
+  {"op":"figure","code":"title(\"Gravity from a pendulum\"); plot(L,T**2,f); residuals(f); show(g)"}
+]
+```
+
+It prints a summary with the results and the `notes` that they depend on: report those too. If it answers `"ok":false`, read `error` and `hint`, correct the commands and run it again. Never edit the numbers in the SVG.

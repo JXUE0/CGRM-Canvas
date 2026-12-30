@@ -1,0 +1,7 @@
+[
+  {"op":"assert","s":"T","r":"x","o":[0,25,35,45,55,65],"unit":"degC"},
+  {"op":"assert","s":"k","r":"y","o":[4.72e-5,2.03e-3,8.08e-3,0.0299,0.09,0.292],"unit":"1/min"},
+  {"op":"assert","s":"k0","r":"y","o":1,"unit":"1/min"},
+  {"op":"eval","code":"f=fit_line(1/T,log(k/k0)); E_a=-f_slope*R_gas"},
+  {"op":"figure","code":"title(\"Dinitrogen pentoxide breaking down\"); plot(1/T,log(k/k0),f); residuals(f); show(E_a in kJ/mol)"}
+]

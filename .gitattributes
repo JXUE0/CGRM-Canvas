@@ -1,0 +1,4 @@
+# The figures are compared byte by byte, on Windows too.
+figure/** text=auto eol=lf
+*.ttf binary
+*.png binary

@@ -1,0 +1,6 @@
+[
+  {"op":"assert","s":"L","r":"x","o":[0.4,0.5,0.6,0.7,0.8,0.9,1],"unit":"m"},
+  {"op":"assert","s":"T","r":"y","o":[1.2,1.35,1.47,1.63,1.74,1.86,1.97],"unit":"s","err":0.01},
+  {"op":"eval","code":"f=fit_line(L,T**2); g=4*pi**2/f_slope"},
+  {"op":"figure","code":"title(\"Gravity from a pendulum\"); plot(L,T**2,f); residuals(f); show(g,f_slope,f_intercept)"}
+]

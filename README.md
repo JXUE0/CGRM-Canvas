@@ -29,17 +29,30 @@ Instead of generating noisy raster approximations through multi-gigabyte diffusi
 
 ---
 
+## Data Plots with Numbers from the Engine (`cgrm-figure`)
+
+[`figure/`](figure/) is a Rust crate and command that draws data, fits and curves as SVG. The model names what to draw in one short command. Every number on the figure is calculated by the [CGRM](https://github.com/JXUE0/CGRM) engine, and a figure with mismatched units, missing data or an unknown name is refused.
+
+| Physics: `g` from a pendulum | Biology: speed of an enzyme | Electronics: an RC filter |
+| :---: | :---: | :---: |
+| ![Period squared against length of a pendulum, with its fitted line and residuals](figure/examples/pendulum.svg) | ![Reaction rate against substrate, with its fitted curve](figure/examples/enzyme.svg) | ![Step response of an RC filter, with the time constant marked](figure/examples/rc.svg) |
+
+```bash
+cargo install --git https://github.com/JXUE0/CGRM-Canvas cgrm-figure
+cgrm-figure figure/examples/pendulum.json -o pendulum.svg
+```
+
+It covers data plots and curves. Forces, circuits and fields are not in it yet. See [`figure/README.md`](figure/README.md).
+
+---
+
 ## Level-2 Vector/SDF + Scientific Labels (`1920×1080` · Pure-Rust `rayon` Engine)
 
 Each scene below was **compiled purely as mathematical `<cgrm>` DSL by a frontier LLM (Antigravity / AGY — zero diffusion model, zero image-generation weights)** and rendered deterministically on CPU by the pure-Rust Level-2 `CGRM-Canvas` kernel in [`CGRM-Lab`](https://github.com/JXUE0/CGRM-Lab) (`circle`, `ring`, `rect`, `ellipse`, `line`, `arrow`, `tri`, `grid`, `axes`, `noise`, `fbm` + deterministic 5×7 scientific bitmap `labels` supporting `± π ° µ Ω τ Δ λ → ² ³ √ ^ ·` + live scalar handoff from `CGRM-Sci`):
 
-| RC Low-Pass Filter + Exact `τ = 0.47 s` Curve (`1,043 BPE tok` DSL · `677.6 ms`) | Simple Pendulum Free-Body Diagram + RSS Error (`784 BPE tok` DSL · `509.7 ms`) |
-| :---: | :---: |
-| ![RC Low-Pass Filter 1080p](assets/level2_rc_circuit_1080p.png) | ![Simple Pendulum FBD 1080p](assets/level2_pendulum_fbd_1080p.png) |
-
-| Solar System + Kepler 3rd Law (`730 BPE tok` DSL · `499.8 ms`) | Procedural `fbm` Mountain & Ocean Horizon (`810 BPE tok` DSL · `602.3 ms`) |
-| :---: | :---: |
-| ![Solar System Kepler 1080p](assets/level2_solar_kepler_1080p.png) | ![Procedural fbm Horizon 1080p](assets/level2_procedural_fbm_1080p.png) |
+| RC Low-Pass Filter + Exact `τ = 0.47 s` Curve (`1,043 BPE tok` DSL · `677.6 ms`) | Solar System + Kepler 3rd Law (`730 BPE tok` DSL · `499.8 ms`) | Procedural `fbm` Mountain & Ocean Horizon (`810 BPE tok` DSL · `602.3 ms`) |
+| :---: | :---: | :---: |
+| ![RC Low-Pass Filter 1080p](assets/level2_rc_circuit_1080p.png) | ![Solar System Kepler 1080p](assets/level2_solar_kepler_1080p.png) | ![Procedural fbm Horizon 1080p](assets/level2_procedural_fbm_1080p.png) |
 
 ### Exact Frontier Compiler Token Cost & Compression (`Qwen2.5 BPE` · `1920×1080` CPU `rayon`)
 
@@ -48,9 +61,8 @@ Measured directly on the exact payloads emitted by the frontier LLM compiler (An
 | Scene (`1920×1080` · `2.07 MP`) | Compiler | Shader DSL (Bytes / **BPE**) | Full `<cgrm>` Payload (incl. `labels` + `Sci`) | CPU `1080p` Render | Compression vs `1080p` / `4K` RGB | Bit-Exact `SHA-256` |
 | :--- | :---: | :---: | :---: | :---: | :---: | :---: |
 | **1. RC Filter + `τ = 0.47 s` Curve** | AGY (Frontier LLM) | `1,519 B` (**`1,043 tok`**) | `2,538 B` (**`1,556 tok`**) | `677.6 ms` | `2,451×` / `9,804×` | `016e14ddf24bbd3a` |
-| **2. Simple Pendulum FBD + Vectors** | AGY (Frontier LLM) | `1,088 B` (**`784 tok`**) | `1,914 B` (**`1,219 tok`**) | `509.7 ms` | `3,250×` / `13,001×` | `a04c9e37a6a8f35a` |
-| **3. Solar System + Kepler Law** | AGY (Frontier LLM) | `1,010 B` (**`730 tok`**) | `1,591 B` (**`1,029 tok`**) | `499.8 ms` | `3,910×` / `15,640×` | `d98d80412e32e01f` |
-| **4. Procedural `fbm` Horizon** | AGY (Frontier LLM) | `1,190 B` (**`810 tok`**) | `1,426 B` (**`924 tok`**) | `602.3 ms` | `4,362×` / `17,450×` | `1f645fc0ac2fbf1e` |
+| **2. Solar System + Kepler Law** | AGY (Frontier LLM) | `1,010 B` (**`730 tok`**) | `1,591 B` (**`1,029 tok`**) | `499.8 ms` | `3,910×` / `15,640×` | `d98d80412e32e01f` |
+| **3. Procedural `fbm` Horizon** | AGY (Frontier LLM) | `1,190 B` (**`810 tok`**) | `1,426 B` (**`924 tok`**) | `602.3 ms` | `4,362×` / `17,450×` | `1f645fc0ac2fbf1e` |
 
 - **Why this matters for small local models:** A frontier LLM (AGY) compiles a full multi-panel `1080p`/`4K` engineering diagram in **~924–1,556 output tokens** with zero visual diffusion weights. To bring this exact same compilation capability to fast local 7B models without burning thinking tokens, see **[`JXUE0/CGRM-Sci-LoRA`](https://github.com/JXUE0/CGRM-Sci-LoRA)** (`CGRM-Unified-LoRA v2` on `Qwen2.5-Coder-7B-Instruct`).
 
@@ -109,4 +121,4 @@ Install [`skills/cgrm-canvas/SKILL.md`](skills/cgrm-canvas/SKILL.md) so coding/c
 
 ## License
 
-[MIT License](LICENSE) — Xue Studios.
+[MIT License](LICENSE) — Xue Studios. The fonts inside `figure/` keep their own [SIL Open Font License](figure/fonts/).
