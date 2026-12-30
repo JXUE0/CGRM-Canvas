@@ -24,6 +24,7 @@ keywords = [
     "scientific-visualization",
 ]
 dependencies = [
+    "numpy>=1.24",
     "torch>=2.0",
 ]
 
