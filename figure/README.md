@@ -87,7 +87,7 @@ After a change that is meant to be seen, run `UPDATE_GOLDEN=1 cargo test` and lo
 
 ## Licences
 
-The code is MIT. The fonts are under the SIL Open Font License 1.1:
+The code is under the [Apache License 2.0](../LICENSE). The fonts are under the SIL Open Font License 1.1:
 
 - **Host Grotesk**, reduced to the characters that a figure uses: [`fonts/OFL-HostGrotesk.txt`](fonts/OFL-HostGrotesk.txt).
 - **CGRM Math**, a reduced copy of GFS Neohellenic, which keeps that name reserved for the original: [`fonts/OFL-GFSNeohellenic.txt`](fonts/OFL-GFSNeohellenic.txt).

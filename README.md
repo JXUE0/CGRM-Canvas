@@ -16,7 +16,7 @@ Your model writes a short command. CGRM-Canvas draws it, and the same command gi
 
 *Seven measurements of a pendulum. The model named what to draw. CGRM calculated the line, g and its uncertainty.*
 
-**[Plots](#plots-of-data)** | **[Pictures](#pictures-from-formulas)** | **[CGRM](https://github.com/JXUE0/CGRM)** | [MIT License](LICENSE)
+**[Plots](#plots-of-data)** | **[Pictures](#pictures-from-formulas)** | **[CGRM](https://github.com/JXUE0/CGRM)** | [Apache License 2.0](LICENSE)
 
 There are two programs here:
 
@@ -118,6 +118,6 @@ cd figure && cargo test
 
 ---
 
-[MIT License](LICENSE). The fonts inside `figure/` keep their own [SIL Open Font License](figure/fonts/).
+[Apache License 2.0](LICENSE), with a [notice](NOTICE). The fonts inside `figure/` keep their own [SIL Open Font License](figure/fonts/). Version 0.1.0 was published under the MIT License, and stays under it.
 
 By [Xue Studios](https://xuestudios.com/). Related projects: [CGRM](https://github.com/JXUE0/CGRM) (the calculator), [CGRM-Lab](https://github.com/JXUE0/CGRM-Lab) (desktop app, with its own drawing engine for scenes with labels) and [CGRM-Sci-LoRA](https://github.com/JXUE0/CGRM-Sci-LoRA) (a small model trained to write CGRM commands).
