@@ -43,7 +43,7 @@ A figure is drawn whole or not at all. The answer says what is wrong, in JSON, s
 | A number typed in a title | `A figure's text can't hold a typed number, got '9' in "g = 9.8 m/s²".` |
 | A formula that divides by zero | `Division by zero. (value 0 of the list)` |
 
-It also refuses an empty list, a value that is not finite, a fit of other data, data that changed after the fit, a mark outside the curve, and a letter that the fonts don't have. A fit that misses its points is drawn with a visible warning.
+It also refuses a curve that is faster than the drawing can follow, a result calculated from data that were given again later, an empty list, a value that is not finite, a fit of other data, data that changed after the fit, a mark outside the curve, and a letter that the fonts don't have. A fit that misses its points is drawn with a visible warning.
 
 The renderer can't tell whether the data are true, or whether the model chose the right formula.
 

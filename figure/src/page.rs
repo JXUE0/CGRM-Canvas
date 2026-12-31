@@ -46,6 +46,7 @@ pub struct Page {
     /// What a label must not cover.
     boxes: Vec<Rect>,
     lines: Vec<(f64, f64, f64, f64)>,
+    transparent: bool,
 }
 
 /// Text inside an attribute or an element.
@@ -67,7 +68,11 @@ pub fn escape(t: &str) -> String {
 
 impl Page {
     pub fn new() -> Self {
-        Page { body: String::new(), boxes: Vec::new(), lines: Vec::new() }
+        Page { body: String::new(), boxes: Vec::new(), lines: Vec::new(), transparent: false }
+    }
+
+    pub fn set_transparent(&mut self, transparent: bool) {
+        self.transparent = transparent;
     }
 
     pub fn line(&mut self, points: &[(f64, f64)], s: &Stroke) {
@@ -84,6 +89,13 @@ impl Page {
     /// Labels keep away from this line.
     pub fn keep_clear(&mut self, points: &[(f64, f64)]) {
         self.lines.extend(points.windows(2).map(|p| (p[0].0, p[0].1, p[1].0, p[1].1)));
+    }
+
+    /// With no white ground behind it, a label has to keep away from the grid too.
+    pub fn keep_clear_if_transparent(&mut self, points: &[(f64, f64)]) {
+        if self.transparent {
+            self.keep_clear(points);
+        }
     }
 
     pub fn disc(&mut self, x: f64, y: f64, r: f64, fill: &str, edge: Option<&str>) {
@@ -125,25 +137,28 @@ impl Page {
         })
     }
 
-    /// Sets a label with a white ground, so that a grid line doesn't cross it.
+    /// Sets a label with a white ground (omitted in transparent mode), so that a grid line doesn't cross it.
     pub fn label(&mut self, lines: &[Rich], (x, y): (f64, f64), size: f64, color: &str) {
         for (k, t) in lines.iter().enumerate() {
             let base = y + size * (1.22 * k as f64 + 0.8);
-            self.body += &format!(
-                "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#fff\"/>\n",
-                coord(x - 3.0),
-                coord(base - size * 0.84),
-                coord(t.width(size) + 6.0),
-                coord(size * 1.14)
-            );
+            if !self.transparent {
+                self.body += &format!(
+                    "<rect x=\"{}\" y=\"{}\" width=\"{}\" height=\"{}\" fill=\"#fff\"/>\n",
+                    coord(x - 3.0),
+                    coord(base - size * 0.84),
+                    coord(t.width(size) + 6.0),
+                    coord(size * 1.14)
+                );
+            }
             self.text(t, x, base, size, color, Anchor::Start);
         }
     }
 
     pub fn finish(self, width: f64, height: f64, title: &str, description: &str) -> String {
         let (w, h) = (coord(width), coord(height));
+        let bg = if self.transparent { String::new() } else { format!("<rect width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>\n") };
         format!(
-            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" role=\"img\">\n<title>{}</title>\n<desc>{}</desc>\n<rect width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>\n{}</svg>\n",
+            "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" role=\"img\">\n<title>{}</title>\n<desc>{}</desc>\n{bg}{}</svg>\n",
             escape(title), escape(description), self.body
         )
     }

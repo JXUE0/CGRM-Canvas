@@ -28,6 +28,12 @@ def main() -> None:
         print(json.dumps({"presets": sorted(PRESET_SCENES)}, indent=2))
         return
 
+    if args.code and args.preset:
+        print(json.dumps({"ok": False, "error": "Pass --code or --preset, not both."}))
+        sys.exit(2)
+    if Path(args.output).suffix.lower() in (".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".tif", ".tiff"):
+        print(json.dumps({"ok": False, "error": f"The picture is a PNG, and '{args.output}' does not end in .png."}))
+        sys.exit(2)
     code = args.code or (PRESET_SCENES[args.preset] if args.preset else None)
     if not code:
         print(json.dumps({"ok": False, "error": "Pass either --code '<dsl>' or --preset <name>."}))
@@ -38,7 +44,7 @@ def main() -> None:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(res["png_bytes"])
-        summary = {k: v for k, v in res.items() if k not in ("rgb_bytes", "png_bytes")}
+        summary = {k: v for k, v in res.items() if k not in ("rgb_bytes", "rgba_bytes", "png_bytes")}
         summary["output"] = str(out_path.resolve())
         print(json.dumps(summary, indent=2))
     except Exception as exc:

@@ -402,3 +402,139 @@ fn the_svg_is_identical_on_every_platform() {
         }
     }
 }
+
+#[test]
+fn transparent_figure_omits_white_background() {
+    let mut payload = example("rc");
+    payload.as_array_mut().unwrap().last_mut().unwrap().as_object_mut().unwrap().insert("transparent".into(), Value::Bool(true));
+    let f = draws("rc transparent", payload);
+    assert!(!f.svg.contains("fill=\"#fff\""), "Transparent SVG must not contain white #fff background rects.");
+}
+
+#[test]
+fn a_fast_wave_is_not_drawn_as_a_slow_one() {
+    // The curve is calculated at evenly spaced points, where these look like one wave, or like none.
+    for n in [240, 480, 481, 961, 1441] {
+        refuses("fast wave", json!([figure(&format!("curve(sin(2*pi*{n}*t), t, 0, 1)"))]), "ERR_FIGURE_DATA", "changes too fast");
+    }
+    draws("five waves", json!([figure("curve(sin(2*pi*5*t), t, 0, 1)")]));
+    draws("a tail that ends in zero", json!([figure("curve(exp(-(t/0.1)**2), t, 0, 3)")]));
+}
+
+#[test]
+fn a_result_from_old_data_is_refused() {
+    let (x, y) = (list("x", &[1.0, 2.0, 3.0, 4.0], ""), list("y", &[2.1, 3.9, 6.2, 7.8], ""));
+    let new = list("y", &[20.0, 40.0, 61.0, 80.0], "");
+    let fit = eval("f = fit_line(x, y); g = 2*f_slope; h = g + 1");
+    for name in ["f_slope", "g", "h"] {
+        let show = figure(&format!("plot(x, y); show({name})"));
+        refuses("old data", json!([x, y, fit, new, show]), "ERR_FIGURE_DATA", "The data changed after");
+        draws("new results", json!([x, y, fit, new, fit, show]));
+        draws("the same data again", json!([x, y, fit, y, show]));
+    }
+}
+
+#[test]
+fn the_degree_of_a_fit_can_be_a_name() {
+    let data = [list("x", &[0.0, 1.0, 2.0, 3.0, 4.0], ""), list("y", &[0.1, 0.9, 4.1, 9.0, 15.9], "")];
+    let draw = |code: &str| draws("degree", json!([data[0], data[1], eval(code), figure("plot(x, y, f); residuals(f)")])).svg;
+    assert_eq!(draw("n = 2; f = fit_poly(x, y, n)"), draw("f = fit_poly(x, y, 2)"));
+}
+
+#[test]
+fn a_precise_value_keeps_its_digits() {
+    let c = json!({"op": "assert", "s": "c", "r": "x", "o": 299792458, "unit": "m/s", "err": 1});
+    let f = draws("precise", json!([list("x", &[1.0, 2.0], ""), c, figure("plot(x, x); show(c)")]));
+    assert_eq!(value(&f, "c"), "(2.997924580 ± 0.000000010)\u{2009}×\u{2009}10^8 m/s");
+}
+
+#[test]
+fn an_axis_has_at_least_two_numbers() {
+    for (lo, hi) in [(4464.6, 75547.9), (-40225.5, 33773.2), (1000.001, 1000.0044), (-80000.0, 12.0)] {
+        let f = render(
+            &json!([list("x", &[lo, (lo + hi) / 2.0, hi], ""), list("y", &[1.0, 2.0, 3.0], ""), figure("plot(x, y)")]),
+            300.0,
+        );
+        let f = f.unwrap();
+        assert_sound(&f, "numbers of the axis");
+        let boxes = type_boxes(&f.svg);
+        let lowest = boxes.iter().filter(|b| b.0.contains('0')).map(|b| b.1[3]).fold(0.0, f64::max);
+        let row = boxes.iter().filter(|b| (b.1[3] - lowest).abs() < 1.0 && b.0.chars().any(|c| c.is_numeric())).count();
+        assert!(row >= 2, "{lo} to {hi}: {row} numbers");
+    }
+}
+
+#[test]
+fn one_name_has_one_label() {
+    let data = [list("x", &[1.0, 2.0], ""), list("y", &[1.0, 2.0], "")];
+    let code = figure("label(x, \"Time\"); label(x, \"Length\"); plot(x, y)");
+    refuses("two labels", json!([data[0], data[1], code]), "ERR_FIGURE_SYNTAX", "two labels");
+}
+
+#[test]
+fn a_transparent_label_keeps_away_from_the_grid() {
+    let lines = |svg: &str| -> Vec<f64> {
+        svg.split("<path d=\"M")
+            .skip(1)
+            .filter(|p| p.contains("stroke=\"#cdd1d6\""))
+            .filter_map(|p| p.split('L').next()?.split(' ').nth(1)?.parse().ok())
+            .collect()
+    };
+    for name in ["pendulum", "enzyme", "rc"] {
+        let mut payload = example(name);
+        let last = payload.as_array().unwrap().len() - 1;
+        payload[last]["transparent"] = json!(true);
+        let f = render(&payload, 640.0).unwrap();
+        for (text, b) in type_boxes(&f.svg).iter().filter(|b| b.0 == "fit" || b.0.starts_with("data")) {
+            assert!(lines(&f.svg).iter().all(|y| *y < b[1] || *y > b[3]), "{name}: the grid crosses '{text}'");
+        }
+    }
+}
+
+#[test]
+fn a_formula_in_quotes_is_told_how_to_be_written() {
+    for code in ["curve('x*exp(-x)', 'x', 0, 8)", "curve(\"x*exp(-x)\", \"x\", 0, 8)"] {
+        let e = refuses("quotes", json!([figure(code)]), "ERR_FIGURE_SYNTAX", "without quotes");
+        assert_eq!(e.hint.as_deref(), Some("Write curve(x*exp(-x), x, 0, 8)."));
+    }
+    let data = [list("x", &[1.0, 2.0], ""), list("y", &[1.0, 2.0], "")];
+    let label = figure("label(\"x\", \"Time\"); plot(x, y)");
+    let e = refuses("quoted name", json!([data[0], data[1], label]), "ERR_FIGURE_SYNTAX", "without quotes");
+    assert_eq!(e.hint.as_deref(), Some("Write label(x, \"Time\")."));
+    draws("words in quotes", json!([data[0], data[1], figure("title(\"Newton's law\"); label(x, \"Time\"); plot(x, y)")]));
+}
+
+/// Near zero a square bends within the err of its input, and the derivative alone says that the result is exact.
+#[test]
+fn a_formula_that_bends_keeps_its_uncertainty() {
+    let a = json!({"op": "assert", "s": "a", "r": "x", "o": 0, "err": 0.5});
+    let points = [list("x", &[1.0, 2.0, 3.0], "1"), list("y", &[2.0, 4.0, 6.1], "1")];
+    let [x, y] = points;
+    let f = draws("bends", json!([x, y, a, eval("q = a**2"), figure("plot(x, y); show(q)")]));
+    assert_eq!(value(&f, "q"), "0.0 ± 0.4");
+}
+
+/// A curve shows values and no uncertainty, so one that would have no useful err is still drawn, and just the same.
+#[test]
+fn a_curve_does_not_depend_on_the_uncertainty_of_its_names() {
+    let k = |err: f64| json!({"op": "assert", "s": "k", "r": "x", "o": 1.5, "err": err, "unit": "s"});
+    let curve = || figure("curve(exp(-t/k)/k, t, 0*k, 3*k)");
+    let exact = json!({"op": "assert", "s": "k", "r": "x", "o": 1.5, "unit": "s"});
+    let want = draws("exact", json!([exact, curve()])).svg;
+    assert!(draws("small err", json!([k(0.01), curve()])).svg == want);
+    assert!(draws("large err", json!([k(0.9), curve()])).svg == want);
+    // Its copies without uncertainty don't show in what the engine explains.
+    let e = refuses("units", json!([k(0.9), figure("curve(exp(-t*k), t, 0*k, 3*k)")]), "ERR_DIMENSION_MISMATCH", "dimensionless");
+    assert!(!e.to_string().contains("cgrmfig_"), "{e}");
+}
+
+/// The engine also warns when an err is wide, and that is no reason to call the fit poor.
+#[test]
+fn a_wide_err_is_not_a_poor_fit() {
+    let x = list("x", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "1");
+    let y = [0.5, 0.25, 0.167, 0.125, 0.1, 0.083];
+    let y = with_err("y", &y, "1", json!([0.2, 0.02, 0.01, 0.01, 0.008, 0.006]));
+    let f = draws("wide err", json!([x, y, eval("f = fit_line(x, 1/y)"), figure("plot(x, 1/y, f)")]));
+    assert!(f.notes.iter().any(|n| n.contains("WARNING")), "{:?}", f.notes);
+    assert!(!f.svg.contains("Poor fit"));
+}

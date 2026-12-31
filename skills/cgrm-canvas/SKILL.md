@@ -20,15 +20,20 @@ cgrm-canvas render --code 'rad=sqrt(x**2+y**2); ang=atan2(y,x); v=smoothstep(0.8
 ```
 
 ### Coordinate System & Primitives
-- `x, y`: continuous `float64` coordinates (`y ∈ [-1, 1]`, `x ∈ [-W/H, +W/H]` so circles stay circular at any aspect ratio).
+- `x, y`: continuous `float64` coordinates (`y ∈ [-1, 1]`, `x ∈ [-W/H, +W/H]` so circles stay circular at any aspect ratio). **`y` grows downward:** `y < 0` is the top half, so a sky is `y < 0` and a function `f(x)` is drawn at `-f(x)`.
 - Constants: `pi`, `tau`.
 - Operators: `+`, `-`, `*`, `/`, `**`, `<`, `>`, `<=`, `>=`, `==`, `and`, `or`, `not`.
 - Functions: `sqrt`, `sin`, `cos`, `tan`, `exp`, `log`, `log10`, `abs`, `inv`, `min`, `max`, `atan2(y, x)`, `clamp(v, lo, hi)`, `smoothstep(e0, e1, x)`, `mix(a, b, t)`.
-- Assign RGB channels `r`, `g`, `b` in `[0.0, 1.0]`.
+- Comparisons give 1 or 0 and read as in Python: `0.3 < rad < 0.5` is a ring, and `not rad < 0.5` is everything outside.
+- Assign all three channels `r`, `g`, `b` in `[0.0, 1.0]`, never 0 to 255. With none of them, the last value is drawn as gray. Never use `r` for a radius: call it `rad`.
+- Capitals make no difference in a name, so `R` and `r` can't both be used.
+- There is no `//`, `%`, `floor` or `^`. `#` starts a comment that takes the rest of the line: put comments on a line of their own.
+- `x` and `y` move in steps, so `y == 0` may meet no pixel. Draw a line with a width: `abs(y) < 0.01`.
+- For a transparent background, assign `alpha` too (`0` invisible, `1` opaque). Without it, the PNG is opaque. `a` is an ordinary name.
 
 ## 3. Visual Diagnostics Feedback Loop
 
-Every `cgrm-canvas render` call prints a compact JSON audit including `png_sha256` and `diagnostics` (`mean_luma`, `max_luma`, `quadrant_luma`, `center_rgb`, `near_black_pct`). If `max_luma < 0.25` or `near_black_pct > 95`, adjust brightness/signs and re-render before presenting the final image.
+Every `cgrm-canvas render` call prints a compact JSON audit including `warnings`, `png_sha256` and `diagnostics` (`mean_luma`, `max_luma`, `quadrant_luma`, `center_rgb`, `near_black_pct`). If `max_luma < 0.25` or `near_black_pct > 95`, adjust brightness/signs and re-render before presenting the final image. Read `warnings` first: each one says what to change. In a transparent picture, a pixel counts in `diagnostics` as much as it can be seen.
 
 ## 4. Data Plots, Fits and Curves (`cgrm-figure`)
 

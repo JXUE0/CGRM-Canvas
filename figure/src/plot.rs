@@ -231,7 +231,18 @@ impl Maker<'_, '_> {
         let mids = f(self.session, &middles)?;
         let (low, high) = ys.iter().chain(&mids).fold((f64::INFINITY, f64::NEG_INFINITY), |r, v| (r.0.min(*v), r.1.max(*v)));
         let bend = |i: usize| (mids[i] - (ys[i] + ys[i + 1]) / 2.0).abs();
-        if (0..pieces).any(|i| bend(i) > (high - low) * CURVE_TOLERANCE) {
+        // The points above are evenly spaced, so a wave with as many periods as there are pieces looks like a slow one.
+        // One more point in each piece, at a different place each time, has to be on the line too.
+        let place = |i: usize| 0.08 + 0.84 * ((i + 1) as f64 * 0.618_033_988_749_894_9).fract();
+        let between: Vec<f64> = (0..pieces).map(|i| at(i as f64 + place(i))).collect();
+        let extra = f(self.session, &between)?;
+        let off = |i: usize| {
+            let k = place(i);
+            let line = ys[i] * (1.0 - k) * (1.0 - 2.0 * k) + mids[i] * 4.0 * k * (1.0 - k) + ys[i + 1] * k * (2.0 * k - 1.0);
+            (extra[i] - line).abs()
+        };
+        let rounding = low.abs().max(high.abs()) * 1e-12;
+        if (0..pieces).any(|i| bend(i).max(off(i)) > (high - low) * CURVE_TOLERANCE + rounding) {
             return Err(FigureError::data(format!("{what} changes too fast to be drawn faithfully."))
                 .hint("It may jump or go to infinity: use a shorter range."));
         }
@@ -377,21 +388,28 @@ impl Layout<'_> {
                 _ => stroke(LINE, 1.0),
             };
             p.line(&[(f.area.x0, y), (f.area.x1, y)], &s);
+            p.keep_clear_if_transparent(&[(f.area.x0, y), (f.area.x1, y)]);
             p.text(&Rich::text(text.as_str()), f.area.x0 - 9.0, y + self.size * 0.33, self.size, GREY, Anchor::End);
         }
     }
 
-    /// Fewer numbers under the axis when they would touch.
+    /// Fewer numbers under the axis when they would touch, and never fewer than two: one number gives no scale.
     fn x_ticks(&self, range: (f64, f64), width: f64) -> Ticks {
-        for wanted in [6, 5, 4, 3, 2] {
-            let t = ticks(range.0, range.1, wanted);
-            let widest = t.text.iter().map(|s| Rich::text(s.as_str()).width(self.size)).fold(0.0, f64::max);
-            let step = if t.at.len() > 1 { (t.at[1] - t.at[0]) / (range.1 - range.0) * width } else { width };
-            if step > widest + 14.0 || wanted == 2 {
-                return t;
+        for gap in [14.0, 8.5] {
+            for wanted in [6, 5, 4, 3, 2] {
+                let t = ticks(range.0, range.1, wanted);
+                let widest = t.text.iter().map(|s| Rich::text(s.as_str()).width(self.size)).fold(0.0, f64::max);
+                if t.at.len() > 1 && (t.at[1] - t.at[0]) / (range.1 - range.0) * width > widest + gap {
+                    return t;
+                }
             }
         }
-        unreachable!("the last number of ticks is always used")
+        let mut t =
+            (2..=10).map(|n| ticks(range.0, range.1, n)).find(|t| t.at.len() > 1).unwrap_or_else(|| ticks(range.0, range.1, 10));
+        let last = t.at.len() - 1;
+        t.at = vec![t.at[0], t.at[last]];
+        t.text = vec![t.text[0].clone(), t.text[last].clone()];
+        t
     }
 
     fn x_axis(&self, p: &mut Page, f: &Frame, t: &Ticks) -> Result<f64> {
@@ -610,11 +628,14 @@ fn around(points: &[(f64, f64)]) -> Vec<Spot> {
         .collect()
 }
 
-pub fn draw(session: &mut Session, commands: &[Command], width: f64) -> Result<Drawn> {
+pub fn draw(session: &mut Session, commands: &[Command], width: f64, transparent: bool) -> Result<Drawn> {
     let mut labels = Vec::new();
     for c in commands.iter().filter(|c| c.name == "label") {
         let text = words(&c.args[1])?;
         check_glyphs(&Rich::text(text.as_str()))?;
+        if labels.iter().any(|(name, _)| *name == c.args[0]) {
+            return Err(FigureError::syntax(format!("{} has two labels.", c.args[0])).hint("Keep one."));
+        }
         labels.push((c.args[0].clone(), text));
     }
     let title = match commands.iter().find(|c| c.name == "title") {
@@ -623,6 +644,11 @@ pub fn draw(session: &mut Session, commands: &[Command], width: f64) -> Result<D
     };
     check_glyphs(&Rich::styled(Style::Bold, title.as_str()))?;
 
+    for c in commands.iter().filter(|c| matches!(c.name, "plot" | "curve" | "mark" | "show")) {
+        for arg in &c.args {
+            session.check_fresh(in_unit(arg).0)?;
+        }
+    }
     let mut shown = Vec::new();
     for arg in commands.iter().filter(|c| c.name == "show").flat_map(|c| &c.args) {
         let (symbol, value, calculated) = session.statement(arg)?;
@@ -645,6 +671,7 @@ pub fn draw(session: &mut Session, commands: &[Command], width: f64) -> Result<D
     let head = if narrow { width - 2.0 * pad } else { width * 0.31 };
     let render = |key: bool| -> Result<Option<(Page, f64)>> {
         let mut p = Page::new();
+        p.set_transparent(transparent);
         let after = header(&mut p, &title, &shown, warning.as_ref(), pad, head, narrow)?;
         let (x, top) = if narrow { (pad, if after > pad { after + 16.0 } else { pad }) } else { (pad + head + 34.0, pad) };
         let x = if !narrow && after <= pad { pad } else { x };

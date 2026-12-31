@@ -81,15 +81,22 @@ pub fn render_with(engine: &mut dyn Engine, payload: &Value, width: f64) -> Resu
     if commands.last() != Some(figure) {
         return Err(FigureError::syntax("The figure command goes last."));
     }
-    if let Some(extra) = figure.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "op" | "code"))) {
-        return Err(FigureError::syntax(format!("figure doesn't take '{extra}'.")).hint("It takes only 'code'."));
+    if let Some(extra) = figure.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "op" | "code" | "transparent")))
+    {
+        return Err(
+            FigureError::syntax(format!("figure doesn't take '{extra}'.")).hint("It takes 'code' and optional 'transparent'.")
+        );
     }
     let Some(code) = figure["code"].as_str() else {
         return Err(FigureError::syntax("figure needs 'code', a string."));
     };
+    let transparent = match figure.get("transparent") {
+        None => false,
+        Some(v) => v.as_bool().ok_or_else(|| FigureError::syntax("figure 'transparent' must be a boolean."))?,
+    };
     let parsed = lang::parse(code)?;
     let mut session = session::Session::new(engine, &setup)?;
-    let drawn = plot::draw(&mut session, &parsed, width)?;
+    let drawn = plot::draw(&mut session, &parsed, width, transparent)?;
     Ok(Figure {
         svg: drawn.page.finish(width, drawn.height, &drawn.title, &drawn.description),
         width,

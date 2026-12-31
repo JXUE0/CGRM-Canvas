@@ -67,7 +67,8 @@ fn decimals_for(err: f64) -> i32 {
 
 /// A calculated value: `2.455 ± 0.003` with an uncertainty, three significant digits without one.
 pub fn quantity(v: f64, err: Option<f64>) -> Number {
-    match err.filter(|e| *e > v.abs() * 1e-6 && *e > 0.0) {
+    // Below this, the uncertainty of a fit is only the rounding of its arithmetic.
+    match err.filter(|e| *e > v.abs() * 1e-11 && *e > 0.0) {
         Some(err) => {
             let top = exponent(v.abs().max(err));
             let power = (!plain_range(top)).then_some(top);
@@ -149,6 +150,9 @@ mod tests {
         assert_eq!(shown(123456.0, 2300.0), "(1.23 ± 0.02)e5");
         assert_eq!(shown(0.02, 3.0), "0 ± 3");
         assert_eq!(shown(1.2e-9, 1.4e-11), "(1.200 ± 0.014)e-9");
+        assert_eq!(shown(299792458.0, 1.0), "(2.997924580 ± 0.000000010)e8");
+        assert_eq!(shown(1.2345678, 2e-7), "1.2345678 ± 0.0000002");
+        assert_eq!(shown(2.0, 3e-15), "2.00");
     }
 
     #[test]
@@ -183,5 +187,19 @@ mod tests {
         assert_eq!((t.power, t.text[1].as_str()), (6, "1.1"));
         let t = ticks(1000.001, 1000.003, 4);
         assert_eq!(t.text[1], "1000.0015");
+        // Any range: every number says where it is, inside, evenly spaced and at least two of them.
+        for i in 0..4000 {
+            let r = |k: f64| (f64::from(i) * k).fract();
+            let size = pow10((r(0.618_034) * 24.0) as i32 - 12);
+            let lo = (r(0.414_214) * 2.0 - 1.0) * size;
+            let hi = lo + (r(0.732_051) + 0.01) * size;
+            let t = ticks(lo, hi, 5);
+            assert!(t.at.len() >= 2, "{lo} {hi}: {t:?}");
+            for (v, text) in t.at.iter().zip(&t.text) {
+                let said: f64 = text.replace('\u{2212}', "-").parse().unwrap();
+                assert!((said * pow10(t.power) - v).abs() < (hi - lo) * 1e-6, "{lo} {hi}: {text} at {v}");
+                assert!(*v >= lo - (hi - lo) * 1e-6 && *v <= hi + (hi - lo) * 1e-6);
+            }
+        }
     }
 }
