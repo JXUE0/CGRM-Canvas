@@ -1,6 +1,6 @@
 //! One conversation with the engine. Every number on a figure comes through here.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use serde_json::{json, Value};
 
@@ -70,6 +70,10 @@ pub struct Session<'a> {
     engine: &'a mut dyn Engine,
     given: HashMap<String, Value>,
     fits: HashMap<String, Fit>,
+    /// The names that each calculated name was made from, also through other names.
+    made_from: HashMap<String, HashSet<String>>,
+    /// Calculated names whose data were given again afterwards, with the name that changed.
+    stale: HashMap<String, String>,
     /// What the engine said that its results assume.
     pub notes: Vec<String>,
 }
@@ -93,7 +97,14 @@ fn check(values: &[f64], what: &str) -> Result<()> {
 
 impl<'a> Session<'a> {
     pub fn new(engine: &'a mut dyn Engine, commands: &[Value]) -> Result<Self> {
-        let mut s = Session { engine, given: HashMap::new(), fits: HashMap::new(), notes: Vec::new() };
+        let mut s = Session {
+            engine,
+            given: HashMap::new(),
+            fits: HashMap::new(),
+            made_from: HashMap::new(),
+            stale: HashMap::new(),
+            notes: Vec::new(),
+        };
         for c in commands {
             if c.to_string().contains("cgrmfig_") {
                 return Err(FigureError::syntax("Names that start with cgrmfig_ are reserved."));
@@ -106,6 +117,13 @@ impl<'a> Session<'a> {
             }
             if c["op"] == "assert" {
                 if let Some(name) = c["s"].as_str() {
+                    if s.given.get(name) != Some(c) {
+                        for (made, _) in s.made_from.iter().filter(|m| m.1.contains(name)) {
+                            s.stale.insert(made.clone(), name.to_string());
+                        }
+                    }
+                    s.made_from.remove(name);
+                    s.stale.remove(name);
                     s.given.insert(name.to_string(), c.clone());
                 }
             }
@@ -123,6 +141,19 @@ impl<'a> Session<'a> {
             if !is_name(&name) || value.starts_with('=') {
                 continue;
             }
+            let mut from = HashSet::new();
+            let mut old = None;
+            for t in tokens(value).iter().filter(|t| is_name(t)) {
+                let source = self.source(t);
+                old = old.or_else(|| self.stale.get(&source).cloned());
+                from.extend(self.made_from.get(&source).into_iter().flatten().cloned());
+                from.insert(source);
+            }
+            match old {
+                Some(changed) => self.stale.insert(name.clone(), changed),
+                None => self.stale.remove(&name),
+            };
+            self.made_from.insert(name.clone(), from);
             // A name that is assigned again stops being what it was.
             self.fits.remove(&name);
             self.given.remove(&name);
@@ -130,6 +161,26 @@ impl<'a> Session<'a> {
                 self.fits.insert(name, Fit { function: function.into(), args });
             }
         }
+    }
+
+    /// The name that holds this one: `f` for the `f_slope` of a fit.
+    fn source(&self, name: &str) -> String {
+        match name.split_once('_') {
+            Some((fit, _)) if !self.made_from.contains_key(name) && self.fits.contains_key(fit) => fit.into(),
+            _ => name.into(),
+        }
+    }
+
+    /// Refuses a result that was calculated from data that were given again later.
+    pub fn check_fresh(&self, code: &str) -> Result<()> {
+        for t in tokens(code) {
+            if let Some(changed) = self.stale.get(&self.source(&t)) {
+                return Err(FigureError::data(format!("The data changed after {t} was calculated.")).hint(format!(
+                    "Calculate {t} again after the last assert of {changed}, or give the new data another name."
+                )));
+            }
+        }
+        Ok(())
     }
 
     fn ask(&mut self, command: &Value) -> Result<Value> {
@@ -276,11 +327,15 @@ impl<'a> Session<'a> {
             e.hint = e.hint.map(|h| h.replace(X, name));
             e
         })?;
-        let values = match &reply["value"] {
+        let mut values = match &reply["value"] {
             Value::Array(v) => v.iter().map(number).collect(),
             Value::Number(_) => vec![number(&reply["value"]); xs.len()],
             _ => Vec::new(),
         };
+        // The far tail of an exponential is zero next to the rest of its curve.
+        if values.iter().any(|v: &f64| v.abs() > SMALLEST * 1e20) {
+            values.iter_mut().filter(|v| v.abs() < SMALLEST).for_each(|v| *v = 0.0);
+        }
         if values.len() != xs.len() {
             return Err(FigureError::data(format!("'{}' doesn't give one value for each {name}.", code.replace(X, name))));
         }
@@ -335,11 +390,20 @@ impl<'a> Session<'a> {
 
     /// The fitted function at `xs`, with both in the units of the scales.
     pub fn fitted(&mut self, fit: &str, x: &str, xs: &[f64], xscale: &Scale, yscale: &Scale) -> Result<Vec<f64>> {
+        // The degree can be a name, and only the engine knows its value.
+        let degree = match &self.fits[fit] {
+            f if f.function == "fit_poly" => {
+                let written = f.args.get(2).cloned().unwrap_or_default();
+                let value = self.eval(&written)?["value"].as_f64().filter(|d| d.fract() == 0.0 && (0.0..=50.0).contains(d));
+                value.ok_or_else(|| FigureError::data(format!("The degree of {fit} is not a whole number, got {written}.")))?
+                    as usize
+            }
+            _ => 0,
+        };
         let f = &self.fits[fit];
         let (code, var) = match f.function.as_str() {
             "fit_line" => (format!("{fit}_slope * {X} + {fit}_intercept"), X.to_string()),
             "fit_poly" => {
-                let degree = f.args.get(2).and_then(|d| d.trim().parse::<usize>().ok()).unwrap_or(1);
                 ((0..=degree).map(|k| format!("{fit}_c{k} * {X} ** {k}")).collect::<Vec<_>>().join(" + "), X.to_string())
             }
             _ => {

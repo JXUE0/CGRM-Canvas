@@ -61,15 +61,15 @@ pip install git+https://github.com/JXUE0/CGRM-Canvas.git
 cgrm-canvas render --preset electric_dipole -W 1920 -H 1080 -o dipole.png
 ```
 
-Or write your own. `x` and `y` are the position, and `r`, `g` and `b` the color, from 0 to 1:
+Or write your own. `x` and `y` are the position, and `r`, `g` and `b` the color, from 0 to 1. The middle is `(0, 0)`, and `y` grows downward:
 
 ```bash
 cgrm-canvas render --code "rad=sqrt(x**2+y**2); ang=atan2(y,x); v=smoothstep(0.8,0.1,rad)*(0.5+0.5*cos(6*ang+14*rad)); r=0.05+0.9*v; g=0.07+0.75*v; b=0.10+0.68*sqrt(v)" -W 1024 -H 1024 -o mandala.png
 ```
 
 - **Safe:** it reads the formula with its own parser and never runs it as code.
-- **Any size** up to 8192 × 8192, drawn from the formula and not enlarged.
-- **It describes what it drew:** each run prints the brightness of each quarter, the center color and a SHA-256 of the picture, so a model that can't see images notices a black or empty one.
+- **Any size** up to 8192 × 8192, drawn from the formula and not enlarged. It is calculated in groups of rows, so a large picture doesn't need more memory for each name of the formula.
+- **It describes what it drew:** each run prints the brightness of each quarter, the center color and a SHA-256 of the picture, so a model that can't see images notices a black or empty one. Its `warnings` say what a formula did that was probably not meant, such as colors far above 1.
 
 It isn't for photos or faces, and it has no text or ready-made shapes. For a plot with axes, use `cgrm-figure`.
 
