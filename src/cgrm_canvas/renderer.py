@@ -89,7 +89,7 @@ PRESET_SCENES: dict[str, str] = {
         "e3 = smoothstep(0.068, 0.044, sqrt((x3 - 0.74)**2 + y3**2)); "
         "elec = clamp(max(e1, max(e2, e3)), 0.0, 1.0); "
         "halo = smoothstep(0.55, 0.16, rad) * 0.32; "
-        "a = clamp(max(core, max(orbits, max(elec, halo))), 0.0, 1.0); "
+        "alpha = clamp(max(core, max(orbits, max(elec, halo))), 0.0, 1.0); "
         "r_base = mix(0.08, 0.14 + 0.82 * spec, core); "
         "g_base = mix(0.76, 0.88 + 0.12 * spec, core); "
         "b_base = mix(0.96, 0.82 + 0.18 * spec, core); "
@@ -247,8 +247,9 @@ def render_canvas(
         clamped = torch.clamp(torch.nan_to_num(t, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
         return torch.floor(clamped * 255.0 + 0.5).to(dtype=torch.uint8)
 
-    has_alpha = ("a" in env) or ("alpha" in env)
-    alpha_tensor = env.get("a", env.get("alpha")) if has_alpha else None
+    # Only `alpha` makes the picture transparent. `a` is an ordinary name: an angle, an amplitude, an acceleration.
+    alpha_tensor = env.get("alpha")
+    has_alpha = alpha_tensor is not None
 
     r_u8 = to_u8(env.get("r", last))
     g_u8 = to_u8(env.get("g", last))

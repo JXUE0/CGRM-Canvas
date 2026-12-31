@@ -25,6 +25,7 @@ cgrm-canvas render --code 'rad=sqrt(x**2+y**2); ang=atan2(y,x); v=smoothstep(0.8
 - Operators: `+`, `-`, `*`, `/`, `**`, `<`, `>`, `<=`, `>=`, `==`, `and`, `or`, `not`.
 - Functions: `sqrt`, `sin`, `cos`, `tan`, `exp`, `log`, `log10`, `abs`, `inv`, `min`, `max`, `atan2(y, x)`, `clamp(v, lo, hi)`, `smoothstep(e0, e1, x)`, `mix(a, b, t)`.
 - Assign RGB channels `r`, `g`, `b` in `[0.0, 1.0]`.
+- For a transparent background, assign `alpha` too (`0` invisible, `1` opaque). Without it, the PNG is opaque. `a` is an ordinary name.
 
 ## 3. Visual Diagnostics Feedback Loop
 
