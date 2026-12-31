@@ -149,11 +149,7 @@ impl Page {
 
     pub fn finish(self, width: f64, height: f64, title: &str, description: &str) -> String {
         let (w, h) = (coord(width), coord(height));
-        let bg = if self.transparent {
-            String::new()
-        } else {
-            format!("<rect width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>\n")
-        };
+        let bg = if self.transparent { String::new() } else { format!("<rect width=\"{w}\" height=\"{h}\" fill=\"#fff\"/>\n") };
         format!(
             "<svg xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 {w} {h}\" width=\"{w}\" height=\"{h}\" role=\"img\">\n<title>{}</title>\n<desc>{}</desc>\n{bg}{}</svg>\n",
             escape(title), escape(description), self.body

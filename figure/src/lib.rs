@@ -81,8 +81,11 @@ pub fn render_with(engine: &mut dyn Engine, payload: &Value, width: f64) -> Resu
     if commands.last() != Some(figure) {
         return Err(FigureError::syntax("The figure command goes last."));
     }
-    if let Some(extra) = figure.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "op" | "code" | "transparent"))) {
-        return Err(FigureError::syntax(format!("figure doesn't take '{extra}'.")).hint("It takes 'code' and optional 'transparent'."));
+    if let Some(extra) = figure.as_object().and_then(|o| o.keys().find(|k| !matches!(k.as_str(), "op" | "code" | "transparent")))
+    {
+        return Err(
+            FigureError::syntax(format!("figure doesn't take '{extra}'.")).hint("It takes 'code' and optional 'transparent'.")
+        );
     }
     let Some(code) = figure["code"].as_str() else {
         return Err(FigureError::syntax("figure needs 'code', a string."));
