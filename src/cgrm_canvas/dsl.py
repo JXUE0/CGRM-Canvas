@@ -132,19 +132,31 @@ class _Parser:
         return node
 
     def _parse_and(self) -> Any:
-        node = self._parse_cmp()
+        node = self._parse_not()
         while self._peek() == ("KW", "and"):
             self._eat("KW", "and")
-            node = BinaryNode("and", node, self._parse_cmp())
+            node = BinaryNode("and", node, self._parse_not())
         return node
 
+    def _parse_not(self) -> Any:
+        # As in Python, `not rad < 0.5` denies the whole comparison.
+        if self._peek() == ("KW", "not"):
+            self._eat("KW", "not")
+            return UnaryNode("not", self._parse_not())
+        return self._parse_cmp()
+
     def _parse_cmp(self) -> Any:
-        node = self._parse_add()
+        left = self._parse_add()
+        node: Any = None
         op_map = {"==": "eq", "<": "lt", ">": "gt", "<=": "le", ">=": "ge"}
         while self._peek()[0] == "OP" and self._peek()[1] in op_map:
             tok = self._eat("OP")[1]
-            node = BinaryNode(op_map[tok], node, self._parse_add())
-        return node
+            right = self._parse_add()
+            step = BinaryNode(op_map[tok], left, right)
+            # As in Python, `0.3 < rad < 0.5` is `0.3 < rad and rad < 0.5`.
+            node = step if node is None else BinaryNode("and", node, step)
+            left = right
+        return left if node is None else node
 
     def _parse_add(self) -> Any:
         node = self._parse_mul()
@@ -168,9 +180,6 @@ class _Parser:
         if tok == ("OP", "+"):
             self._eat("OP", "+")
             return self._parse_unary()
-        if tok == ("KW", "not"):
-            self._eat("KW", "not")
-            return UnaryNode("not", self._parse_unary())
         return self._parse_pow()
 
     def _parse_pow(self) -> Any:
@@ -232,12 +241,69 @@ class _Parser:
         )
 
 
+def _names(node: Any) -> set[str]:
+    """Every name that an expression reads, as it is written."""
+    if isinstance(node, VarNode):
+        return {node.name}
+    return set().union(*(_names(getattr(node, k)) for k in ("a", "b", "c") if hasattr(node, k)), set())
+
+
+def _without_comment(line: str, known: set[str]) -> str:
+    """Takes away what follows `#` or `//`, unless that would take a part of the drawing with it."""
+    m = re.search(r"#|//", line)
+    if m is None:
+        return line
+    kept, comment = line[: m.start()], line[m.end() :]
+    if m.group() == "//" and kept.strip() and not kept.rstrip().endswith(";"):
+        try:
+            divisor = _Parser(_tokenize(comment.split(";")[0])).parse_program()
+        except CanvasDSLError:
+            divisor = []
+        if len(divisor) == 1 and {n.lower() for n in _names(divisor[0].expr)} <= known:
+            raise CanvasDSLError(
+                f"'//{comment.split(';')[0].rstrip()}' starts a comment here, and there is no integer division. "
+                "For stripes use sin or cos, as in 'cos(10 * pi * x) > 0'. Write comments on a line of their own, with #."
+            )
+    hidden = re.search(r";\s*([A-Za-z_]\w*\s*=(?!=).*)", comment)
+    if hidden:
+        raise CanvasDSLError(
+            f"The comment '{m.group()}{comment.split(';')[0]}' runs to the end of the line and hides '{hidden.group(1)[:40]}'. "
+            "Put the comment on a line of its own, or take it out."
+        )
+    return kept
+
+
 def parse_canvas_dsl(code: str) -> list[Statement]:
     """Parse a CGRM-Canvas DSL program into a list of safe AST statements."""
     if not isinstance(code, str) or not code.strip():
         raise CanvasDSLError("DSL code must be a non-empty string.")
     if len(code) > 8192:
         raise CanvasDSLError("DSL code exceeds 8192 character limit.")
-    # Strip // and # line comments safely before tokenizing
-    cleaned = "\n".join(re.sub(r"(#|//).*$", "", ln) for ln in code.splitlines())
-    return _Parser(_tokenize(cleaned)).parse_program()
+    known = {"x", "y", "pi", "tau"} | {n.lower() for n in re.findall(r"([A-Za-z_]\w*)\s*=(?!=)", code)}
+    cleaned = "\n".join(_without_comment(ln, known) for ln in code.splitlines())
+    try:
+        stmts = _Parser(_tokenize(cleaned)).parse_program()
+        _check_names(stmts)
+    except RecursionError:
+        raise CanvasDSLError("An expression is nested too deep. Give its parts a name in statements of their own.") from None
+    return stmts
+
+
+def _check_names(stmts: list[Statement]) -> None:
+    """Capitals make no difference in a name, so two spellings would silently share one value."""
+    assigned = {st.target for st in stmts if st.target is not None}
+    used = assigned.union(*(_names(st.expr) for st in stmts))
+    for name in sorted(assigned):
+        other = next((n for n in sorted(used) if n != name and n.lower() == name.lower()), None)
+        if other is not None:
+            raise CanvasDSLError(
+                f"'{name}' and '{other}' are the same name, because capitals make no difference. "
+                "Rename one of them: r, g, b and alpha are the color."
+            )
+    colors = [c for c in ("r", "g", "b") if c in {n.lower() for n in assigned}]
+    missing = [c for c in ("r", "g", "b") if c not in colors]
+    if missing and (colors or "alpha" in {n.lower() for n in assigned}):
+        raise CanvasDSLError(
+            f"The color needs r, g and b, and this program does not assign {', '.join(missing)}. "
+            "Assign 0 to a color that is not used. If r is a radius, call it rad."
+        )

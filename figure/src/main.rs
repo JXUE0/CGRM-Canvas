@@ -6,7 +6,7 @@ const USAGE: &str = "Usage: cgrm-figure <payload.json | -> [-o figure.svg] [-w w
 
 Draws the figure of a CGRM payload and prints a summary in JSON. '-' reads the payload from the standard input.
 Without -o the SVG goes to the standard output and the summary to the standard error. The width is 380 unless given.
-'--transparent' omits the white background rectangle so the SVG overlays cleanly on any background.
+'--transparent' omits the white background rectangle so the SVG goes over a light background. Its type is dark.
 'guide' prints the instructions for a model.";
 
 struct Options {

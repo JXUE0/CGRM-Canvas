@@ -10,7 +10,12 @@ from typing import Any
 
 import torch
 
-from cgrm_canvas.dsl import BinaryNode, NumNode, TernaryNode, UnaryNode, VarNode, parse_canvas_dsl
+from cgrm_canvas.dsl import BinaryNode, CanvasDSLError, NumNode, TernaryNode, UnaryNode, VarNode, parse_canvas_dsl
+
+# The picture is calculated in groups of rows of this many pixels, so that its size does not set the memory it needs.
+BAND_PIXELS = 4_194_304
+# Pixels times operations. A program of ordinary length fits at 8192 x 8192.
+MAX_WORK = 40_000_000_000
 
 PRESET_SCENES: dict[str, str] = {
     "exact_point": (
@@ -100,26 +105,77 @@ PRESET_SCENES: dict[str, str] = {
 }
 
 
-def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
+def _operations(node: Any) -> int:
+    return 1 + sum(_operations(getattr(node, k)) for k in ("a", "b", "c") if hasattr(node, k))
+
+
+def _pct(share: float) -> str:
+    return f"{share * 100:.2g}%" if share < 0.995 else "100%"
+
+
+class _Seen:
+    """What happened while drawing that the picture alone does not tell."""
+
+    def __init__(self) -> None:
+        self.met: dict[int, int] = {}
+        self.crossed = False
+        self.outside: dict[tuple[str, int], int] = {}
+        self.not_a_number: dict[str, int] = {}
+        self.highest: dict[str, float] = {}
+
+    def beyond(self, op: str, node: Any, where: torch.Tensor) -> None:
+        key = (op, id(node))
+        self.outside[key] = self.outside.get(key, 0) + int(where.to(dtype=torch.float64).sum().item())
+
+    def channel(self, name: str, t: torch.Tensor) -> None:
+        bad = int((t != t).to(dtype=torch.float64).sum().item())
+        self.not_a_number[name] = self.not_a_number.get(name, 0) + bad
+        top = float(torch.nan_to_num(t, nan=0.0, posinf=math.inf, neginf=0.0).max().item())
+        self.highest[name] = max(self.highest.get(name, -math.inf), top)
+
+    def warnings(self, pixels: int) -> list[str]:
+        out = []
+        for name, n in self.not_a_number.items():
+            if n:
+                out.append(f"{name} is not a number in {_pct(n / pixels)} of the picture, drawn as 0: look for a value too large, as in exp or **.")
+        high = {k: v for k, v in self.highest.items() if v > 3.0}
+        if high:
+            top = ", ".join(f"{k} up to {v:.3g}" for k, v in high.items())
+            out.append(f"Colors go from 0 to 1, and this program gives {top}. All above 1 is drawn as 1.")
+        if any(n < 0.002 * pixels for n in self.met.values()):
+            out.append("An == is true in almost no pixel, because x and y move in steps. For a line use a width, as in abs(y) < 0.01.")
+        for op in ("sqrt", "log", "**"):
+            n = max((v for (o, _), v in self.outside.items() if o == op), default=0)
+            if n > 0.01 * pixels:
+                took = {"sqrt": "sqrt of a negative number, taken as 0,", "log": "log of 0 or less, taken as log(1e-15),", "**": "A negative number to a power with decimals, taken as 0,"}[op]
+                out.append(f"{took} in {_pct(n / pixels)} of the picture.")
+        if self.crossed:
+            out.append("A clamp has its lower limit above the upper one. The order is clamp(value, low, high).")
+        return out
+
+
+def _eval_node(node: Any, env: dict[str, torch.Tensor], seen: _Seen) -> torch.Tensor:
     if isinstance(node, NumNode):
         return torch.full_like(env["x"], node.v)
     if isinstance(node, VarNode):
         key = node.name.lower()
+        # A program that assigns `tau`, as a time constant, means its own.
+        if key in env:
+            return env[key]
         if key == "pi":
             return torch.full_like(env["x"], math.pi)
         if key == "tau":
             return torch.full_like(env["x"], 2.0 * math.pi)
-        if key in env:
-            return env[key]
-        raise KeyError(f"Unknown variable '{node.name}'.")
+        raise CanvasDSLError(f"Unknown variable '{node.name}'. Known here: {', '.join([*env, 'pi', 'tau'])}. Assign a name before it is used.")
     if isinstance(node, UnaryNode):
-        a = _eval_node(node.a, env)
+        a = _eval_node(node.a, env, seen)
         op = node.op
         if op == "neg":
             return -a
         if op == "abs":
             return torch.abs(a)
         if op == "sqrt":
+            seen.beyond("sqrt", node, a < -1e-9)
             return torch.sqrt(torch.clamp(a, min=0.0))
         if op == "sin":
             return torch.sin(a)
@@ -129,6 +185,8 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
             return torch.tan(a)
         if op == "exp":
             return torch.exp(torch.clamp(a, min=-80.0, max=80.0))
+        if op in ("log", "log10"):
+            seen.beyond("log", node, a <= 0.0)
         if op == "log":
             return torch.log(torch.clamp(a, min=1e-15))
         if op == "log10":
@@ -139,8 +197,8 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
             return (a == 0.0).to(dtype=torch.float64)
         raise ValueError(f"Unsupported unary op '{op}'.")
     if isinstance(node, BinaryNode):
-        a = _eval_node(node.a, env)
-        b = _eval_node(node.b, env)
+        a = _eval_node(node.a, env, seen)
+        b = _eval_node(node.b, env, seen)
         op = node.op
         if op == "add":
             return a + b
@@ -151,8 +209,8 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
         if op == "div":
             return a / torch.where(b == 0.0, torch.full_like(b, 1e-15), b)
         if op == "pow":
-            is_int = torch.all(b == torch.trunc(b))
-            base = a if is_int else torch.clamp(a, min=0.0)
+            seen.beyond("**", node, (a < -1e-9) & (b != torch.trunc(b)))
+            base = torch.where(b == torch.trunc(b), a, torch.clamp(a, min=0.0))
             return torch.pow(base, b)
         if op == "lt":
             return (a < b).to(dtype=torch.float64)
@@ -163,7 +221,9 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
         if op == "ge":
             return (a >= b).to(dtype=torch.float64)
         if op == "eq":
-            return (torch.abs(a - b) <= 1e-9).to(dtype=torch.float64)
+            met = (torch.abs(a - b) <= 1e-9).to(dtype=torch.float64)
+            seen.met[id(node)] = seen.met.get(id(node), 0) + int(met.sum().item())
+            return met
         if op == "and":
             return ((a != 0.0) & (b != 0.0)).to(dtype=torch.float64)
         if op == "or":
@@ -176,10 +236,11 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
             return torch.atan2(a, b)
         raise ValueError(f"Unsupported binary op '{op}'.")
     if isinstance(node, TernaryNode):
-        a = _eval_node(node.a, env)
-        b = _eval_node(node.b, env)
-        c = _eval_node(node.c, env)
+        a = _eval_node(node.a, env, seen)
+        b = _eval_node(node.b, env, seen)
+        c = _eval_node(node.c, env, seen)
         if node.op == "clamp":
+            seen.crossed = seen.crossed or bool((b > c).to(dtype=torch.float64).max().item())
             return torch.minimum(torch.maximum(a, b), c)
         if node.op == "smoothstep":
             denom = torch.where(b == a, torch.full_like(a, 1e-15), b - a)
@@ -225,6 +286,69 @@ def render_canvas(
     if width < 1 or height < 1 or width > 8192 or height > 8192:
         raise ValueError("Canvas width and height must be in 1..8192.")
     stmts = parse_canvas_dsl(code)
+    try:
+        operations = sum(_operations(st.expr) for st in stmts)
+        work = operations * width * height
+        if work > MAX_WORK:
+            raise ValueError(
+                f"This program has {operations} operations for each of {width * height} pixels, which would take minutes. "
+                f"With this program the picture can have up to {MAX_WORK // operations} pixels."
+            )
+        return _draw(stmts, width, height, device, preserve_aspect, encode_png)
+    except RecursionError:
+        raise CanvasDSLError("An expression is too long. Give its parts a name in statements of their own.") from None
+
+
+def _to_u8(t: torch.Tensor) -> torch.Tensor:
+    clamped = torch.clamp(torch.nan_to_num(t, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
+    return torch.floor(clamped * 255.0 + 0.5).to(dtype=torch.uint8)
+
+
+def _describe(rgb: torch.Tensor, alpha: torch.Tensor | None) -> dict[str, Any]:
+    """Numbers for a model that can't see the picture. A pixel counts as much as it can be seen."""
+    height, width = int(rgb.shape[0]), int(rgb.shape[1])
+    hm, wm = max(1, height // 2), max(1, width // 2)
+    rows = max(1, BAND_PIXELS // width)
+    light = {k: 0.0 for k in ("top_left", "top_right", "bottom_left", "bottom_right")}
+    shown = dict(light)
+    top = white = black = clear = solid = 0.0
+    for y0 in range(0, height, rows):
+        part = rgb[y0 : y0 + rows]
+        c = part.to(dtype=torch.float64) / 255.0
+        luma = 0.2126 * c[..., 0] + 0.7152 * c[..., 1] + 0.0722 * c[..., 2]
+        if alpha is None:
+            see = torch.zeros_like(luma) + 1.0
+        else:
+            a = alpha[y0 : y0 + rows]
+            see = a.to(dtype=torch.float64) / 255.0
+            clear += float((a == 0).to(dtype=torch.float64).sum().item())
+            solid += float((a == 255).to(dtype=torch.float64).sum().item())
+        top = max(top, float((luma * (see > 0.0).to(dtype=torch.float64)).max().item()))
+        white += float((see * (part == 255).all(dim=-1).to(torch.float64)).sum().item())
+        black += float((see * (part <= 10).all(dim=-1).to(torch.float64)).sum().item())
+        split = min(max(hm - y0, 0), int(part.shape[0]))
+        for name, piece in (("top", slice(0, split)), ("bottom", slice(split, None))):
+            for side, cols in (("left", slice(0, wm)), ("right", slice(wm, None))):
+                light[f"{name}_{side}"] += float((luma[piece, cols] * see[piece, cols]).sum().item())
+                shown[f"{name}_{side}"] += float(see[piece, cols].sum().item())
+    whole = max(sum(shown.values()), 1e-12)
+    out: dict[str, Any] = {
+        "mean_luma": round(sum(light.values()) / whole, 4),
+        "max_luma": round(top, 4),
+        "quadrant_luma": {k: round(light[k] / max(shown[k], 1e-12), 4) for k in light},
+        "center_rgb": [round(float(v) / 255.0, 3) for v in rgb[min(hm, height - 1), min(wm, width - 1)].tolist()],
+        "clipped_white_pct": round(white / whole * 100.0, 2),
+        "near_black_pct": round(black / whole * 100.0, 2),
+    }
+    if alpha is not None:
+        n = width * height
+        out["transparent_pct"] = round(clear / n * 100.0, 2)
+        out["semitransparent_pct"] = round((n - clear - solid) / n * 100.0, 2)
+        out["opaque_pct"] = round(solid / n * 100.0, 2)
+    return out
+
+
+def _draw(stmts: list[Any], width: int, height: int, device: str, preserve_aspect: bool, encode_png: bool) -> dict[str, Any]:
     dev_str = ("cuda" if torch.cuda.is_available() else "cpu") if device == "auto" else device
     dev = torch.device(dev_str)
     if dev.type == "cuda":
@@ -232,57 +356,46 @@ def render_canvas(
     t0 = time.perf_counter()
 
     aspect = (width / height) if preserve_aspect else 1.0
-    xs = torch.linspace(-aspect, aspect, width, dtype=torch.float64, device=dev)
-    ys = torch.linspace(-1.0, 1.0, height, dtype=torch.float64, device=dev)
-    grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
-    env: dict[str, torch.Tensor] = {"x": grid_x, "y": grid_y}
-
-    last = torch.zeros_like(grid_x)
-    for st in stmts:
-        last = _eval_node(st.expr, env)
-        if st.target is not None:
-            env[st.target.lower()] = last
-
-    def to_u8(t: torch.Tensor) -> torch.Tensor:
-        clamped = torch.clamp(torch.nan_to_num(t, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
-        return torch.floor(clamped * 255.0 + 0.5).to(dtype=torch.uint8)
-
+    # One column or one row is the middle, not an edge.
+    xs = torch.linspace(-aspect if width > 1 else 0.0, aspect, width, dtype=torch.float64, device=dev)
+    ys = torch.linspace(-1.0 if height > 1 else 0.0, 1.0, height, dtype=torch.float64, device=dev)
+    seen = _Seen()
+    names = {st.target.lower() for st in stmts if st.target is not None}
     # Only `alpha` makes the picture transparent. `a` is an ordinary name: an angle, an amplitude, an acceleration.
-    alpha_tensor = env.get("alpha")
-    has_alpha = alpha_tensor is not None
-
-    r_u8 = to_u8(env.get("r", last))
-    g_u8 = to_u8(env.get("g", last))
-    b_u8 = to_u8(env.get("b", last))
-    rgb = torch.stack([r_u8, g_u8, b_u8], dim=-1).contiguous()
-    rgba = torch.stack([r_u8, g_u8, b_u8, to_u8(alpha_tensor)], dim=-1).contiguous() if alpha_tensor is not None else None
+    has_alpha = "alpha" in names
+    channels = ["r", "g", "b", *(["alpha"] if has_alpha else [])]
+    bands = []
+    rows = max(1, BAND_PIXELS // width)
+    for y0 in range(0, height, rows):
+        grid_y, grid_x = torch.meshgrid(ys[y0 : y0 + rows], xs, indexing="ij")
+        env: dict[str, torch.Tensor] = {"x": grid_x, "y": grid_y}
+        last = grid_x
+        for st in stmts:
+            last = _eval_node(st.expr, env, seen)
+            if st.target is not None:
+                env[st.target.lower()] = last
+        if "r" in names:
+            for c in channels:
+                seen.channel(c, env[c])
+        else:
+            seen.channel("the last value", last)
+        bands.append(torch.stack([_to_u8(env.get(c, last)) for c in channels], dim=-1).contiguous().cpu())
+    drawn = bands[0] if len(bands) == 1 else torch.cat(bands, dim=0)
     if dev.type == "cuda":
         torch.cuda.synchronize()
     compute_ms = (time.perf_counter() - t0) * 1000.0
 
-    rgb_cpu = rgb.cpu()
-    rgba_cpu = rgba.cpu() if rgba is not None else None
-    rgb_f = rgb_cpu.to(dtype=torch.float64) / 255.0
-    hm, wm = max(1, height // 2), max(1, width // 2)
-    luma = 0.2126 * rgb_f[..., 0] + 0.7152 * rgb_f[..., 1] + 0.0722 * rgb_f[..., 2]
-    diagnostics: dict[str, Any] = {
-        "mean_luma": round(float(luma.mean().item()), 4),
-        "max_luma": round(float(luma.max().item()), 4),
-        "quadrant_luma": {
-            "top_left": round(float(luma[:hm, :wm].mean().item()), 4),
-            "top_right": round(float(luma[:hm, wm:].mean().item()), 4),
-            "bottom_left": round(float(luma[hm:, :wm].mean().item()), 4),
-            "bottom_right": round(float(luma[hm:, wm:].mean().item()), 4),
-        },
-        "center_rgb": [round(float(v), 3) for v in rgb_f[hm, wm].tolist()],
-        "clipped_white_pct": round(float((rgb_cpu == 255).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
-        "near_black_pct": round(float((rgb_cpu <= 10).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
-    }
-    if rgba_cpu is not None:
-        a_ch = rgba_cpu[..., 3]
-        diagnostics["transparent_pct"] = round(float((a_ch == 0).to(torch.float64).mean().item() * 100.0), 2)
-        diagnostics["semitransparent_pct"] = round(float(((a_ch > 0) & (a_ch < 255)).to(torch.float64).mean().item() * 100.0), 2)
-        diagnostics["opaque_pct"] = round(float((a_ch == 255).to(torch.float64).mean().item() * 100.0), 2)
+    rgb_cpu = drawn[..., :3].contiguous()
+    rgba_cpu = drawn if has_alpha else None
+    diagnostics = _describe(rgb_cpu, rgba_cpu[..., 3] if rgba_cpu is not None else None)
+    warnings = seen.warnings(width * height)
+    unused = [i for i, st in enumerate(stmts, 1) if st.target is None and ("r" in names or i < len(stmts))]
+    if unused:
+        warnings.append(f"Statement {unused[0]} has no name, so its value is not used. Write name = value.")
+    if diagnostics.get("transparent_pct") == 100.0:
+        warnings.append("alpha is 0 everywhere: nothing can be seen.")
+    elif width * height > 1 and bool((rgb_cpu == rgb_cpu[0, 0]).all()) and not (0.0 < diagnostics.get("transparent_pct", 0.0) or diagnostics.get("semitransparent_pct")):
+        warnings.append("The whole picture has one color, #" + "".join(f"{int(v):02X}" for v in rgb_cpu[0, 0].tolist()) + ".")
 
     rgb_bytes = bytes(rgb_cpu.numpy().tobytes())
     raw_sha = hashlib.sha256(rgb_bytes).hexdigest()
@@ -310,6 +423,7 @@ def render_canvas(
         "raw_rgb_sha256": raw_sha,
         "png_sha256": png_sha,
         "diagnostics": diagnostics,
+        "warnings": warnings,
         "rgb_bytes": rgb_bytes,
         "png_bytes": png_bytes,
     }

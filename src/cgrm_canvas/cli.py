@@ -28,6 +28,12 @@ def main() -> None:
         print(json.dumps({"presets": sorted(PRESET_SCENES)}, indent=2))
         return
 
+    if args.code and args.preset:
+        print(json.dumps({"ok": False, "error": "Pass --code or --preset, not both."}))
+        sys.exit(2)
+    if Path(args.output).suffix.lower() in (".jpg", ".jpeg", ".webp", ".gif", ".svg", ".bmp", ".tif", ".tiff"):
+        print(json.dumps({"ok": False, "error": f"The picture is a PNG, and '{args.output}' does not end in .png."}))
+        sys.exit(2)
     code = args.code or (PRESET_SCENES[args.preset] if args.preset else None)
     if not code:
         print(json.dumps({"ok": False, "error": "Pass either --code '<dsl>' or --preset <name>."}))

@@ -91,6 +91,13 @@ impl Page {
         self.lines.extend(points.windows(2).map(|p| (p[0].0, p[0].1, p[1].0, p[1].1)));
     }
 
+    /// With no white ground behind it, a label has to keep away from the grid too.
+    pub fn keep_clear_if_transparent(&mut self, points: &[(f64, f64)]) {
+        if self.transparent {
+            self.keep_clear(points);
+        }
+    }
+
     pub fn disc(&mut self, x: f64, y: f64, r: f64, fill: &str, edge: Option<&str>) {
         let edge = edge.map(|e| format!(" stroke=\"{e}\" stroke-width=\"1.5\"")).unwrap_or_default();
         self.body += &format!("<circle cx=\"{}\" cy=\"{}\" r=\"{}\" fill=\"{fill}\"{edge}/>\n", coord(x), coord(y), coord(r));
