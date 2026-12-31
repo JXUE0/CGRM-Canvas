@@ -38,7 +38,7 @@ def main() -> None:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
         out_path.write_bytes(res["png_bytes"])
-        summary = {k: v for k, v in res.items() if k not in ("rgb_bytes", "png_bytes")}
+        summary = {k: v for k, v in res.items() if k not in ("rgb_bytes", "rgba_bytes", "png_bytes")}
         summary["output"] = str(out_path.resolve())
         print(json.dumps(summary, indent=2))
     except Exception as exc:

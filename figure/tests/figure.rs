@@ -402,3 +402,14 @@ fn the_svg_is_identical_on_every_platform() {
         }
     }
 }
+
+#[test]
+fn transparent_figure_omits_white_background() {
+    let mut payload = example("rc");
+    payload.as_array_mut().unwrap().last_mut().unwrap().as_object_mut().unwrap().insert(
+        "transparent".into(),
+        Value::Bool(true),
+    );
+    let f = draws("rc transparent", payload);
+    assert!(!f.svg.contains("fill=\"#fff\""), "Transparent SVG must not contain white #fff background rects.");
+}

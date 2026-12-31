@@ -93,3 +93,31 @@ def test_presets_and_one_bit_avalanche() -> None:
     flipped = bytearray(base["rgb_bytes"])
     flipped[0] ^= 1
     assert hashlib.sha256(bytes(flipped)).hexdigest() != base["raw_rgb_sha256"]
+
+
+def test_alpha_transparency_rgba_png_and_backward_compat() -> None:
+    # 1. Without `a` / `alpha`, PNG IHDR color_type MUST stay 2 (RGB8 opaque)
+    opaque = render_canvas("r = 0.2; g = 0.5; b = 0.8", 32, 32, device="cpu")
+    assert opaque["has_alpha"] is False
+    assert opaque["png_bytes"][25] == 2  # IHDR byte 9 = color type 2 (RGB)
+
+    # 2. With `a` (SDF smoothstep circle), PNG IHDR color_type MUST be 6 (RGBA8)
+    code = (
+        "rad = sqrt(x**2 + y**2); "
+        "a = smoothstep(0.60, 0.45, rad); "
+        "r = 0.12; g = 0.86; b = 0.72"
+    )
+    res = render_canvas(code, 128, 128, device="cpu")
+    assert res["has_alpha"] is True
+    assert res["png_bytes"][25] == 6  # IHDR byte 9 = color type 6 (RGBA)
+    rgba = torch.frombuffer(bytearray(res["rgba_bytes"]), dtype=torch.uint8).reshape(128, 128, 4)
+    assert int(rgba[0, 0, 3].item()) == 0          # corner 100% transparent
+    assert int(rgba[64, 64, 3].item()) == 255      # center 100% opaque
+    assert res["diagnostics"]["transparent_pct"] > 50.0
+    assert res["diagnostics"]["semitransparent_pct"] > 1.0  # smooth anti-aliased edge
+    assert res["diagnostics"]["opaque_pct"] > 10.0
+
+    # 3. `alpha` alias also works
+    res_alias = render_canvas("rad = sqrt(x**2 + y**2); alpha = rad < 0.5; r = 1.0; g = 0.5; b = 0.2", 64, 64, device="cpu")
+    assert res_alias["has_alpha"] is True
+    assert res_alias["png_bytes"][25] == 6
