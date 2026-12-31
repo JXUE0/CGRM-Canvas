@@ -74,6 +74,29 @@ PRESET_SCENES: dict[str, str] = {
         "g = 0.06 + 0.64 * amber + 0.78 * teal; "
         "b = 0.08 + 0.18 * amber + 0.74 * teal"
     ),
+    "transparent_atom": (
+        "rad = sqrt(x**2 + y**2); "
+        "core = smoothstep(0.20, 0.16, rad); "
+        "spec = exp(-(((x + 0.055)**2 + (y + 0.055)**2) / 0.009)); "
+        "o1 = exp(-((sqrt((x / 0.74)**2 + (y / 0.24)**2) - 1.0) / 0.036)**2); "
+        "x2 = x * 0.5 - y * 0.8660254; y2 = x * 0.8660254 + y * 0.5; "
+        "o2 = exp(-((sqrt((x2 / 0.74)**2 + (y2 / 0.24)**2) - 1.0) / 0.036)**2); "
+        "x3 = x * 0.5 + y * 0.8660254; y3 = -x * 0.8660254 + y * 0.5; "
+        "o3 = exp(-((sqrt((x3 / 0.74)**2 + (y3 / 0.24)**2) - 1.0) / 0.036)**2); "
+        "orbits = clamp(max(o1, max(o2, o3)), 0.0, 1.0); "
+        "e1 = smoothstep(0.068, 0.044, sqrt((x - 0.74)**2 + y**2)); "
+        "e2 = smoothstep(0.068, 0.044, sqrt((x2 + 0.74)**2 + y2**2)); "
+        "e3 = smoothstep(0.068, 0.044, sqrt((x3 - 0.74)**2 + y3**2)); "
+        "elec = clamp(max(e1, max(e2, e3)), 0.0, 1.0); "
+        "halo = smoothstep(0.55, 0.16, rad) * 0.32; "
+        "a = clamp(max(core, max(orbits, max(elec, halo))), 0.0, 1.0); "
+        "r_base = mix(0.08, 0.14 + 0.82 * spec, core); "
+        "g_base = mix(0.76, 0.88 + 0.12 * spec, core); "
+        "b_base = mix(0.96, 0.82 + 0.18 * spec, core); "
+        "r = clamp(mix(r_base, 0.99, elec), 0.0, 1.0); "
+        "g = clamp(mix(g_base, 0.82, elec), 0.0, 1.0); "
+        "b = clamp(mix(b_base, 0.20, elec), 0.0, 1.0)"
+    ),
 }
 
 
@@ -168,19 +191,23 @@ def _eval_node(node: Any, env: dict[str, torch.Tensor]) -> torch.Tensor:
     raise ValueError(f"Unsupported AST node: {type(node).__name__}")
 
 
-def encode_canonical_png(rgb_bytes: bytes, width: int, height: int) -> bytes:
-    """Encode raw RGB8 bytes into a metadata-free deterministic PNG (zlib level 6)."""
+def encode_canonical_png(raw_bytes: bytes, width: int, height: int, channels: int = 3) -> bytes:
+    """Encode raw RGB8 (channels=3) or RGBA8 (channels=4) bytes into a metadata-free deterministic PNG."""
+    if channels not in (3, 4):
+        raise ValueError(f"Unsupported PNG channel count: {channels} (expected 3 or 4).")
+
     def chunk(tag: bytes, data: bytes) -> bytes:
         crc = zlib.crc32(tag + data) & 0xFFFFFFFF
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", crc)
 
-    stride = width * 3
+    stride = width * channels
     scanlines = bytearray()
     for y in range(height):
         scanlines.append(0)
-        scanlines.extend(rgb_bytes[y * stride : (y + 1) * stride])
+        scanlines.extend(raw_bytes[y * stride : (y + 1) * stride])
 
-    ihdr = struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0)
+    color_type = 6 if channels == 4 else 2
+    ihdr = struct.pack(">IIBBBBB", width, height, 8, color_type, 0, 0, 0)
     idat = zlib.compress(bytes(scanlines), level=6)
     return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", idat) + chunk(b"IEND", b"")
 
@@ -220,16 +247,24 @@ def render_canvas(
         clamped = torch.clamp(torch.nan_to_num(t, nan=0.0, posinf=1.0, neginf=0.0), 0.0, 1.0)
         return torch.floor(clamped * 255.0 + 0.5).to(dtype=torch.uint8)
 
-    rgb = torch.stack([to_u8(env.get("r", last)), to_u8(env.get("g", last)), to_u8(env.get("b", last))], dim=-1).contiguous()
+    has_alpha = ("a" in env) or ("alpha" in env)
+    alpha_tensor = env.get("a", env.get("alpha")) if has_alpha else None
+
+    r_u8 = to_u8(env.get("r", last))
+    g_u8 = to_u8(env.get("g", last))
+    b_u8 = to_u8(env.get("b", last))
+    rgb = torch.stack([r_u8, g_u8, b_u8], dim=-1).contiguous()
+    rgba = torch.stack([r_u8, g_u8, b_u8, to_u8(alpha_tensor)], dim=-1).contiguous() if alpha_tensor is not None else None
     if dev.type == "cuda":
         torch.cuda.synchronize()
     compute_ms = (time.perf_counter() - t0) * 1000.0
 
     rgb_cpu = rgb.cpu()
+    rgba_cpu = rgba.cpu() if rgba is not None else None
     rgb_f = rgb_cpu.to(dtype=torch.float64) / 255.0
     hm, wm = max(1, height // 2), max(1, width // 2)
     luma = 0.2126 * rgb_f[..., 0] + 0.7152 * rgb_f[..., 1] + 0.0722 * rgb_f[..., 2]
-    diagnostics = {
+    diagnostics: dict[str, Any] = {
         "mean_luma": round(float(luma.mean().item()), 4),
         "max_luma": round(float(luma.max().item()), 4),
         "quadrant_luma": {
@@ -242,19 +277,33 @@ def render_canvas(
         "clipped_white_pct": round(float((rgb_cpu == 255).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
         "near_black_pct": round(float((rgb_cpu <= 10).all(dim=-1).to(torch.float64).mean().item() * 100.0), 2),
     }
+    if rgba_cpu is not None:
+        a_ch = rgba_cpu[..., 3]
+        diagnostics["transparent_pct"] = round(float((a_ch == 0).to(torch.float64).mean().item() * 100.0), 2)
+        diagnostics["semitransparent_pct"] = round(float(((a_ch > 0) & (a_ch < 255)).to(torch.float64).mean().item() * 100.0), 2)
+        diagnostics["opaque_pct"] = round(float((a_ch == 255).to(torch.float64).mean().item() * 100.0), 2)
 
     rgb_bytes = bytes(rgb_cpu.numpy().tobytes())
     raw_sha = hashlib.sha256(rgb_bytes).hexdigest()
-    png_bytes = encode_canonical_png(rgb_bytes, width, height) if encode_png else b""
+    rgba_bytes = bytes(rgba_cpu.numpy().tobytes()) if rgba_cpu is not None else None
+    raw_rgba_sha = hashlib.sha256(rgba_bytes).hexdigest() if rgba_bytes is not None else None
+    if encode_png:
+        if rgba_bytes is not None:
+            png_bytes = encode_canonical_png(rgba_bytes, width, height, channels=4)
+        else:
+            png_bytes = encode_canonical_png(rgb_bytes, width, height, channels=3)
+    else:
+        png_bytes = b""
     png_sha = hashlib.sha256(png_bytes).hexdigest() if png_bytes else None
     total_ms = (time.perf_counter() - t0) * 1000.0
 
-    return {
+    out: dict[str, Any] = {
         "ok": True,
         "device": dev_str,
         "width": width,
         "height": height,
         "pixels": width * height,
+        "has_alpha": has_alpha,
         "compute_ms": round(compute_ms, 2),
         "total_ms": round(total_ms, 2),
         "raw_rgb_sha256": raw_sha,
@@ -263,3 +312,7 @@ def render_canvas(
         "rgb_bytes": rgb_bytes,
         "png_bytes": png_bytes,
     }
+    if rgba_bytes is not None:
+        out["raw_rgba_sha256"] = raw_rgba_sha
+        out["rgba_bytes"] = rgba_bytes
+    return out

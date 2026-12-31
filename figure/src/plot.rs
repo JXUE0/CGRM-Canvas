@@ -610,7 +610,7 @@ fn around(points: &[(f64, f64)]) -> Vec<Spot> {
         .collect()
 }
 
-pub fn draw(session: &mut Session, commands: &[Command], width: f64) -> Result<Drawn> {
+pub fn draw(session: &mut Session, commands: &[Command], width: f64, transparent: bool) -> Result<Drawn> {
     let mut labels = Vec::new();
     for c in commands.iter().filter(|c| c.name == "label") {
         let text = words(&c.args[1])?;
@@ -645,6 +645,7 @@ pub fn draw(session: &mut Session, commands: &[Command], width: f64) -> Result<D
     let head = if narrow { width - 2.0 * pad } else { width * 0.31 };
     let render = |key: bool| -> Result<Option<(Page, f64)>> {
         let mut p = Page::new();
+        p.set_transparent(transparent);
         let after = header(&mut p, &title, &shown, warning.as_ref(), pad, head, narrow)?;
         let (x, top) = if narrow { (pad, if after > pad { after + 16.0 } else { pad }) } else { (pad + head + 34.0, pad) };
         let x = if !narrow && after <= pad { pad } else { x };
