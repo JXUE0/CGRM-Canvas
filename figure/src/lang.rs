@@ -78,6 +78,21 @@ pub fn parse(code: &str) -> Result<Vec<Command>> {
         if args.len() < *min || args.len() > *max || args.iter().any(String::is_empty) {
             return Err(FigureError::syntax(format!("{name} has the wrong arguments.")).hint(format!("Use {usage}.")));
         }
+        // Only the words of a title or a label go in quotes.
+        let formulas = match *name {
+            "title" => &args[..0],
+            "label" => &args[..1],
+            _ => &args[..],
+        };
+        if let Some(quoted) = formulas.iter().find(|a| a.contains(['"', '\'', '“', '”', '`'])) {
+            let plain: Vec<String> = args
+                .iter()
+                .enumerate()
+                .map(|(i, a)| if i < formulas.len() { a.replace(['"', '\'', '“', '”', '`'], "") } else { a.clone() })
+                .collect();
+            return Err(FigureError::syntax(format!("{name} takes names and formulas without quotes, got {quoted}."))
+                .hint(format!("Write {name}({}).", plain.join(", "))));
+        }
         out.push(Command { name, args });
     }
     for once in ["title", "plot", "residuals", "curve"] {
