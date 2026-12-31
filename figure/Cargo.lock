@@ -48,7 +48,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "cgrm"
 version = "1.2.0"
-source = "git+https://github.com/JXUE0/CGRM.git?rev=be2751fcb6ef1b58d0bb7a2f988d0121be0869e1#be2751fcb6ef1b58d0bb7a2f988d0121be0869e1"
+source = "git+https://github.com/JXUE0/CGRM.git?rev=fd36d2c83b6a44b48b2692957e410edae3b59ebd#fd36d2c83b6a44b48b2692957e410edae3b59ebd"
 dependencies = [
  "serde",
  "serde_json",

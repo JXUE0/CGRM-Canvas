@@ -18,7 +18,7 @@ engine = ["dep:cgrm"]
 
 [dependencies]
 # Pinned: a new engine changes numbers, so it has to be a visible change here.
-cgrm = { git = "https://github.com/JXUE0/CGRM.git", rev = "be2751fcb6ef1b58d0bb7a2f988d0121be0869e1", optional = true }
+cgrm = { git = "https://github.com/JXUE0/CGRM.git", rev = "fd36d2c83b6a44b48b2692957e410edae3b59ebd", optional = true }
 serde_json = "1.0"
 sha2 = "0.10"
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }

@@ -503,3 +503,27 @@ fn a_formula_in_quotes_is_told_how_to_be_written() {
     assert_eq!(e.hint.as_deref(), Some("Write label(x, \"Time\")."));
     draws("words in quotes", json!([data[0], data[1], figure("title(\"Newton's law\"); label(x, \"Time\"); plot(x, y)")]));
 }
+
+/// Near zero a square bends within the err of its input, and the derivative alone says that the result is exact.
+#[test]
+fn a_formula_that_bends_keeps_its_uncertainty() {
+    let a = json!({"op": "assert", "s": "a", "r": "x", "o": 0, "err": 0.5});
+    let points = [list("x", &[1.0, 2.0, 3.0], "1"), list("y", &[2.0, 4.0, 6.1], "1")];
+    let [x, y] = points;
+    let f = draws("bends", json!([x, y, a, eval("q = a**2"), figure("plot(x, y); show(q)")]));
+    assert_eq!(value(&f, "q"), "0.0 ± 0.4");
+}
+
+/// A curve shows values and no uncertainty, so one that would have no useful err is still drawn, and just the same.
+#[test]
+fn a_curve_does_not_depend_on_the_uncertainty_of_its_names() {
+    let k = |err: f64| json!({"op": "assert", "s": "k", "r": "x", "o": 1.5, "err": err, "unit": "s"});
+    let curve = || figure("curve(exp(-t/k)/k, t, 0*k, 3*k)");
+    let exact = json!({"op": "assert", "s": "k", "r": "x", "o": 1.5, "unit": "s"});
+    let want = draws("exact", json!([exact, curve()])).svg;
+    assert!(draws("small err", json!([k(0.01), curve()])).svg == want);
+    assert!(draws("large err", json!([k(0.9), curve()])).svg == want);
+    // Its copies without uncertainty don't show in what the engine explains.
+    let e = refuses("units", json!([k(0.9), figure("curve(exp(-t*k), t, 0*k, 3*k)")]), "ERR_DIMENSION_MISMATCH", "dimensionless");
+    assert!(!e.to_string().contains("cgrmfig_"), "{e}");
+}
