@@ -25,6 +25,7 @@ impl<F: FnMut(&Value) -> Value> Engine for F {
 const X: &str = "cgrmfig_x";
 const UNIT: &str = "cgrmfig_u";
 const FIT: &str = "cgrmfig_f";
+const PLAIN: &str = "cgrmfig_v";
 
 /// Magnitudes outside this range lose digits in the arithmetic of a plot.
 const SMALLEST: f64 = 1e-250;
@@ -74,6 +75,8 @@ pub struct Session<'a> {
     made_from: HashMap<String, HashSet<String>>,
     /// Calculated names whose data were given again afterwards, with the name that changed.
     stale: HashMap<String, String>,
+    /// For each name used in a curve, the name of its copy without uncertainty, if it has one.
+    plain: HashMap<String, Option<String>>,
     /// What the engine said that its results assume.
     pub notes: Vec<String>,
 }
@@ -103,6 +106,7 @@ impl<'a> Session<'a> {
             fits: HashMap::new(),
             made_from: HashMap::new(),
             stale: HashMap::new(),
+            plain: HashMap::new(),
             notes: Vec::new(),
         };
         for c in commands {
@@ -196,14 +200,36 @@ impl<'a> Session<'a> {
         self.ask(&json!({ "op": "eval", "code": code }))
     }
 
-    fn assert(&mut self, name: &str, values: &[f64], unit: &str) -> Result<()> {
-        let mut c = json!({ "op": "assert", "s": name, "r": "x", "o": values });
+    fn assert(&mut self, name: &str, value: Value, unit: &str) -> Result<()> {
+        // Below zero, kelvins can only be a difference.
+        let below = |v: &Value| v.as_f64().is_some_and(|v| v < 0.0);
+        let difference = unit == "K" && (below(&value) || value.as_array().is_some_and(|l| l.iter().any(below)));
+        let mut c = json!({ "op": "assert", "s": name, "r": "x", "o": value });
         if !matches!(unit, "" | "1") {
-            // Below zero, kelvins can only be a difference.
-            let difference = unit == "K" && values.iter().any(|v| *v < 0.0);
             c["unit"] = json!(if difference { "delta_K" } else { unit });
         }
         self.ask(&c).map(drop)
+    }
+
+    /// The name of a copy of `name` without its uncertainty, or None if it has none.
+    ///
+    /// A curve is drawn from its values alone. With the uncertainty of its names, the engine would also work out that
+    /// of every point, which is slow, and would refuse the curve where a point has none that is useful.
+    fn plain(&mut self, name: &str) -> Result<Option<String>> {
+        if let Some(known) = self.plain.get(name) {
+            return Ok(known.clone());
+        }
+        // Functions and names that don't exist have no value: the engine explains those in the whole expression.
+        let reply = self.eval(name).unwrap_or(Value::Null);
+        let copy = if reply["err_rss"].is_null() {
+            None
+        } else {
+            let copy = format!("{PLAIN}{}x", self.plain.len());
+            self.assert(&copy, reply["value"].clone(), reply["unit"].as_str().unwrap_or("1"))?;
+            Some(copy)
+        };
+        self.plain.insert(name.into(), copy.clone());
+        Ok(copy)
     }
 
     /// The unit to show an expression in: the one asked for, the one a name was given in, or the engine's.
@@ -320,12 +346,19 @@ impl<'a> Session<'a> {
 
     /// Values of `code`, in SI, where `name` takes each value of `xs`, also in SI.
     fn sweep(&mut self, code: &str, name: &str, xs: &[f64], si: &str) -> Result<(Vec<f64>, String)> {
-        self.assert(X, xs, si)?;
+        self.assert(X, json!(xs), si)?;
         let code = replace(code, &|t| (t == name).then(|| X.to_string()));
-        let reply = self.eval(&code).map_err(|mut e| {
-            e.message = e.message.replace(X, name);
-            e.hint = e.hint.map(|h| h.replace(X, name));
-            e
+        let mut copies = HashMap::new();
+        for t in tokens(&code).into_iter().filter(|t| is_name(t) && t != X) {
+            if let Some(copy) = self.plain(&t)? {
+                copies.insert(t, copy);
+            }
+        }
+        let own = |text: &str| copies.iter().fold(text.replace(X, name), |t, (n, copy)| t.replace(copy, n));
+        let reply = self.eval(&replace(&code, &|t| copies.get(t).cloned())).map_err(|e| FigureError {
+            message: own(&e.message),
+            hint: e.hint.as_deref().map(own),
+            code: e.code,
         })?;
         let mut values = match &reply["value"] {
             Value::Array(v) => v.iter().map(number).collect(),
@@ -377,7 +410,9 @@ impl<'a> Session<'a> {
                     .hint(format!("Calculate {fit} again after the last assert.")));
             }
         }
-        let doubted = now["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|n| n.contains("WARNING"));
+        // Other warnings of the engine, such as that of a wide err, don't say that the fit is poor.
+        let poor = |n: &str| n.contains("WARNING, the points are further from the fit");
+        let doubted = now["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).any(poor);
         let chi = now["bound_vars"][format!("{FIT}_chi2_red")].as_f64().filter(|_| doubted);
         let symbol = self.symbol(&format!("{fit}_chi2_red"));
         Ok(chi.map(|v| Rich::text("Poor fit: ").then(symbol).and(" = ").then(Rich::number(&quantity(v, None)))))
