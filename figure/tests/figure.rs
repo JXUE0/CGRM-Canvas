@@ -490,3 +490,16 @@ fn a_transparent_label_keeps_away_from_the_grid() {
         }
     }
 }
+
+#[test]
+fn a_formula_in_quotes_is_told_how_to_be_written() {
+    for code in ["curve('x*exp(-x)', 'x', 0, 8)", "curve(\"x*exp(-x)\", \"x\", 0, 8)"] {
+        let e = refuses("quotes", json!([figure(code)]), "ERR_FIGURE_SYNTAX", "without quotes");
+        assert_eq!(e.hint.as_deref(), Some("Write curve(x*exp(-x), x, 0, 8)."));
+    }
+    let data = [list("x", &[1.0, 2.0], ""), list("y", &[1.0, 2.0], "")];
+    let label = figure("label(\"x\", \"Time\"); plot(x, y)");
+    let e = refuses("quoted name", json!([data[0], data[1], label]), "ERR_FIGURE_SYNTAX", "without quotes");
+    assert_eq!(e.hint.as_deref(), Some("Write label(x, \"Time\")."));
+    draws("words in quotes", json!([data[0], data[1], figure("title(\"Newton's law\"); label(x, \"Time\"); plot(x, y)")]));
+}
