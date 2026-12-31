@@ -96,15 +96,15 @@ def test_presets_and_one_bit_avalanche() -> None:
 
 
 def test_alpha_transparency_rgba_png_and_backward_compat() -> None:
-    # 1. Without `a` / `alpha`, PNG IHDR color_type MUST stay 2 (RGB8 opaque)
+    # 1. Without `alpha`, PNG IHDR color_type MUST stay 2 (RGB8 opaque)
     opaque = render_canvas("r = 0.2; g = 0.5; b = 0.8", 32, 32, device="cpu")
     assert opaque["has_alpha"] is False
     assert opaque["png_bytes"][25] == 2  # IHDR byte 9 = color type 2 (RGB)
 
-    # 2. With `a` (SDF smoothstep circle), PNG IHDR color_type MUST be 6 (RGBA8)
+    # 2. With `alpha` (SDF smoothstep circle), PNG IHDR color_type MUST be 6 (RGBA8)
     code = (
         "rad = sqrt(x**2 + y**2); "
-        "a = smoothstep(0.60, 0.45, rad); "
+        "alpha = smoothstep(0.60, 0.45, rad); "
         "r = 0.12; g = 0.86; b = 0.72"
     )
     res = render_canvas(code, 128, 128, device="cpu")
@@ -117,7 +117,37 @@ def test_alpha_transparency_rgba_png_and_backward_compat() -> None:
     assert res["diagnostics"]["semitransparent_pct"] > 1.0  # smooth anti-aliased edge
     assert res["diagnostics"]["opaque_pct"] > 10.0
 
-    # 3. `alpha` alias also works
-    res_alias = render_canvas("rad = sqrt(x**2 + y**2); alpha = rad < 0.5; r = 1.0; g = 0.5; b = 0.2", 64, 64, device="cpu")
-    assert res_alias["has_alpha"] is True
-    assert res_alias["png_bytes"][25] == 6
+
+@pytest.mark.parametrize(
+    ("with_a", "with_another_name"),
+    [
+        # An angle
+        ("a = atan2(y, x); v = 0.5 + 0.5 * sin(6 * a); r = v; g = v; b = v",
+         "ang = atan2(y, x); v = 0.5 + 0.5 * sin(6 * ang); r = v; g = v; b = v"),
+        # An acceleration, in the path of a thrown ball
+        ("a = 9.8; v = smoothstep(0.1, 0.0, abs(y - 0.05 * a * x * x)); r = v; g = v; b = v",
+         "acc = 9.8; v = smoothstep(0.1, 0.0, abs(y - 0.05 * acc * x * x)); r = v; g = v; b = v"),
+    ],
+)
+def test_a_is_an_ordinary_name(with_a: str, with_another_name: str) -> None:
+    res = render_canvas(with_a, 96, 54, device="cpu")
+    same = render_canvas(with_another_name, 96, 54, device="cpu")
+    assert res["has_alpha"] is False
+    assert res["png_bytes"][25] == 2
+    assert res["png_sha256"] == same["png_sha256"]
+
+
+def test_a_and_alpha_in_the_same_drawing() -> None:
+    code = "a = atan2(y, x); v = 0.5 + 0.5 * sin(6 * a); r = v; g = v; b = v; alpha = sqrt(x**2 + y**2) < 0.5"
+    res = render_canvas(code, 64, 64, device="cpu")
+    rgba = torch.frombuffer(bytearray(res["rgba_bytes"]), dtype=torch.uint8).reshape(64, 64, 4)
+    assert res["has_alpha"] is True
+    assert int(rgba[0, 0, 3].item()) == 0
+    assert int(rgba[32, 32, 3].item()) == 255
+    assert res["diagnostics"]["semitransparent_pct"] == 0.0  # the angle does not reach the alpha channel
+
+
+def test_transparent_preset_stays_transparent() -> None:
+    res = render_canvas(PRESET_SCENES["transparent_atom"], 128, 128, device="cpu")
+    assert res["png_bytes"][25] == 6
+    assert res["diagnostics"]["transparent_pct"] > 10.0
