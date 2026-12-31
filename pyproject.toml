@@ -34,9 +34,9 @@ dev = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/JXUE0/CGRM-Canvas"
-Repository = "https://github.com/JXUE0/CGRM-Canvas"
-"CGRM Core" = "https://github.com/JXUE0/CGRM"
+Homepage = "https://github.com/Xue-Studios/CGRM-Canvas"
+Repository = "https://github.com/Xue-Studios/CGRM-Canvas"
+"CGRM Core" = "https://github.com/Xue-Studios/CGRM"
 
 [project.scripts]
 cgrm-canvas = "cgrm_canvas.cli:main"

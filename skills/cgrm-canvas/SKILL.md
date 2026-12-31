@@ -10,7 +10,7 @@ Render deterministic, resolution-independent `float64` images directly from comp
 ## 1. Install
 
 ```bash
-pip install git+https://github.com/JXUE0/CGRM-Canvas.git
+pip install git+https://github.com/Xue-Studios/CGRM-Canvas.git
 ```
 
 ## 2. One-Shot Render Pattern
@@ -40,7 +40,7 @@ Every `cgrm-canvas render` call prints a compact JSON audit including `warnings`
 Don't draw a data plot with the formulas above. Use the `cgrm-figure` command, which takes the numbers from the CGRM engine:
 
 ```bash
-cargo install --git https://github.com/JXUE0/CGRM-Canvas cgrm-figure
+cargo install --git https://github.com/Xue-Studios/CGRM-Canvas cgrm-figure
 cgrm-figure guide                        # the commands of a figure
 cgrm-figure payload.json -o figure.svg   # add -w 960 for a wide page
 ```

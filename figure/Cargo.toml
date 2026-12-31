@@ -5,7 +5,7 @@ edition = "2021"
 authors = ["Xue Studios LLC <contact@xuestudios.com>"]
 license = "Apache-2.0 AND OFL-1.1"
 description = "Scientific figures whose numbers come from the CGRM engine: data plots, fits and curves as deterministic SVG"
-repository = "https://github.com/JXUE0/CGRM-Canvas"
+repository = "https://github.com/Xue-Studios/CGRM-Canvas"
 readme = "README.md"
 keywords = ["cgrm", "svg", "plot", "scientific", "deterministic"]
 categories = ["science", "visualization", "command-line-utilities"]
@@ -18,7 +18,7 @@ engine = ["dep:cgrm"]
 
 [dependencies]
 # Pinned: a new engine changes numbers, so it has to be a visible change here.
-cgrm = { git = "https://github.com/JXUE0/CGRM.git", rev = "b195796f64deacda94a4e5d73416fc4c5bf4e1bc", optional = true }
+cgrm = { git = "https://github.com/Xue-Studios/CGRM.git", rev = "b195796f64deacda94a4e5d73416fc4c5bf4e1bc", optional = true }
 serde_json = "1.0"
 sha2 = "0.10"
 ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
