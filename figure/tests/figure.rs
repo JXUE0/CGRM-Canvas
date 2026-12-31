@@ -527,3 +527,14 @@ fn a_curve_does_not_depend_on_the_uncertainty_of_its_names() {
     let e = refuses("units", json!([k(0.9), figure("curve(exp(-t*k), t, 0*k, 3*k)")]), "ERR_DIMENSION_MISMATCH", "dimensionless");
     assert!(!e.to_string().contains("cgrmfig_"), "{e}");
 }
+
+/// The engine also warns when an err is wide, and that is no reason to call the fit poor.
+#[test]
+fn a_wide_err_is_not_a_poor_fit() {
+    let x = list("x", &[1.0, 2.0, 3.0, 4.0, 5.0, 6.0], "1");
+    let y = [0.5, 0.25, 0.167, 0.125, 0.1, 0.083];
+    let y = with_err("y", &y, "1", json!([0.2, 0.02, 0.01, 0.01, 0.008, 0.006]));
+    let f = draws("wide err", json!([x, y, eval("f = fit_line(x, 1/y)"), figure("plot(x, 1/y, f)")]));
+    assert!(f.notes.iter().any(|n| n.contains("WARNING")), "{:?}", f.notes);
+    assert!(!f.svg.contains("Poor fit"));
+}

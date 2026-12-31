@@ -410,7 +410,9 @@ impl<'a> Session<'a> {
                     .hint(format!("Calculate {fit} again after the last assert.")));
             }
         }
-        let doubted = now["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).any(|n| n.contains("WARNING"));
+        // Other warnings of the engine, such as that of a wide err, don't say that the fit is poor.
+        let poor = |n: &str| n.contains("WARNING, the points are further from the fit");
+        let doubted = now["notes"].as_array().into_iter().flatten().filter_map(Value::as_str).any(poor);
         let chi = now["bound_vars"][format!("{FIT}_chi2_red")].as_f64().filter(|_| doubted);
         let symbol = self.symbol(&format!("{fit}_chi2_red"));
         Ok(chi.map(|v| Rich::text("Poor fit: ").then(symbol).and(" = ").then(Rich::number(&quantity(v, None)))))
