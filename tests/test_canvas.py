@@ -6,7 +6,7 @@ import hashlib
 import pytest
 import torch
 
-from cgrm_canvas import CanvasDSLError, PRESET_SCENES, render_canvas
+from cgrm_canvas import CanvasDSLError, PRESET_ANIMATIONS, PRESET_SCENES, render_animation, render_canvas
 
 
 def test_dsl_rejects_unsafe_or_unknown_calls() -> None:
@@ -238,3 +238,48 @@ def test_hidden_pixels_do_not_count_as_seen() -> None:
     assert seen["mean_luma"] == 1.0
     dark = render_canvas("m = sqrt(x**2 + y**2) < 0.5; r = 1 - m; g = 1 - m; b = 1 - m; alpha = m", 64, 64, device="cpu")["diagnostics"]
     assert dark["max_luma"] == 0.0 and dark["near_black_pct"] == 100.0
+
+
+def test_time_animation_apng_gif_determinism_and_wavefront_physics() -> None:
+    import struct
+
+    # 1. Exact physical wavefront propagation: r_front = 343 * t
+    code = "r_front = 343.0 * t; d = sqrt(x**2 + y**2); ring = exp(-((d - r_front) / 0.04)**2); r = ring; g = ring; b = ring"
+    a1 = render_animation(code, width=160, height=90, t0=0.0, t1=0.002, frames=6, fps=12, fmt="apng", device="cpu")
+    a2 = render_animation(code, width=160, height=90, t0=0.0, t1=0.002, frames=6, fps=12, fmt="apng", device="cpu")
+    assert a1["ok"] and a1["frames"] == 6 and a1["has_alpha"] is False
+    assert a1["sha256"] == a2["sha256"]
+    raw = a1["animation_bytes"]
+    assert raw[:8] == b"\x89PNG\r\n\x1a\n"
+    assert b"acTL" in raw and b"fcTL" in raw and b"fdAT" in raw
+    actl_idx = raw.index(b"acTL")
+    num_frames, num_plays = struct.unpack(">II", raw[actl_idx + 4 : actl_idx + 12])
+    assert num_frames == 6 and num_plays == 0
+    # Frame 0 (t=0) and Frame 5 (t=2 ms -> r_front = 0.686 m) must differ
+    assert a1["frames_raw"][0] != a1["frames_raw"][-1]
+
+    # 2. Transparent RGBA APNG (color_type == 6)
+    alpha_code = "rad = sqrt((x - (u - 0.5))**2 + y**2); alpha = smoothstep(0.35, 0.20, rad); r = 0.2; g = 0.85; b = 0.95"
+    apng_rgba = render_animation(alpha_code, width=64, height=64, frames=4, fps=12, fmt="apng", device="cpu")
+    assert apng_rgba["has_alpha"] is True
+    assert apng_rgba["animation_bytes"][25] == 6
+
+    # 3. Animated GIF export
+    gif = render_animation(code, width=128, height=72, t0=0.0, t1=0.002, frames=5, fps=12, fmt="gif", device="cpu")
+    assert gif["ok"] and gif["animation_bytes"][:6] == b"GIF89a"
+
+    # 4. Built-in physics animation presets (sound propagation & light dispersion)
+    for name, spec in PRESET_ANIMATIONS.items():
+        out = render_animation(
+            spec["code"],
+            width=160,
+            height=90,
+            t0=spec["t0"],
+            t1=spec["t1"],
+            frames=6,
+            fps=12,
+            fmt="apng",
+            device="cpu",
+        )
+        assert out["ok"] and out["frames_raw"][0] != out["frames_raw"][-1], name
+        assert max(out["frame_lumas"]) > 0.05, name
